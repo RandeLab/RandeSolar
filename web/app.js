@@ -74,6 +74,7 @@ const el = {
   lblAutarkyCycle: document.getElementById('lblAutarkyCycle'),
   lblAutarkyLastSync: document.getElementById('lblAutarkyLastSync'),
   autarkyLastSync: document.getElementById('autarkyLastSync'),
+  autarkyWatchdogVal: document.getElementById('autarkyWatchdogVal'),
 };
 
 // Studio Theme Palettes for Chart.js
@@ -197,16 +198,16 @@ const i18n = {
     peak: "Spitze heute",
     yesterday: "Gestern",
     minMax: "Min / Max",
-    panelAutarky: "Winter-Autarkie (Eco)",
-    autarkyInverter: "230V Inverter",
-    autarkyCycle: "Zyklus",
+    panelAutarky: "Winter-Autarkie 2.0",
+    autarkyInverter: "12V Netz (R3)",
+    autarkyCycle: "Schwellen",
     autarkyLastSync: "Letzter Sync",
     autarkyUnitWait: "bis Sync",
     autarkyUnitActive: "Sync läuft",
-    autarkyStandby: "STANDBY",
-    autarkyActive: "AKTIV (SYNC)",
-    autarkyInvOff: "AUS (0W)",
-    autarkyInvOn: "EIN (~35W)",
+    autarkyStandby: "ECO (5m/1h)",
+    autarkyActive: "24/7 12V-LIVE",
+    autarkyInvOff: "AUS (Sleep)",
+    autarkyInvOn: "EIN (0W Spule)",
     states: { 0: "AUS", 2: "FEHLER", 3: "HAUPTLADUNG", 4: "NACHLADUNG", 5: "ERHALTUNG", 252: "EXT. STEUERUNG" },
     ledTitle: "💡 ESP32-S3 Status-LED (WS2812 Farbcodes)",
     ledSubtitle: "Die integrierte RGB-LED auf GPIO 48 zeigt den aktuellen Betriebszustand und die Funkübertragung in Echtzeit an:",
@@ -235,16 +236,16 @@ const i18n = {
     peak: "Peak Today",
     yesterday: "Yesterday",
     minMax: "Min / Max",
-    panelAutarky: "Winter Autarky (Eco)",
-    autarkyInverter: "230V Inverter",
-    autarkyCycle: "Cycle",
+    panelAutarky: "Winter Autarky 2.0",
+    autarkyInverter: "12V Net (R3)",
+    autarkyCycle: "Thresholds",
     autarkyLastSync: "Last Sync",
     autarkyUnitWait: "to Sync",
     autarkyUnitActive: "Sync active",
-    autarkyStandby: "STANDBY",
-    autarkyActive: "ACTIVE (SYNC)",
-    autarkyInvOff: "OFF (0W)",
-    autarkyInvOn: "ON (~35W)",
+    autarkyStandby: "ECO (5m/1h)",
+    autarkyActive: "24/7 12V-LIVE",
+    autarkyInvOff: "OFF (Sleep)",
+    autarkyInvOn: "ON (0W coil)",
     states: { 0: "OFF", 2: "FAULT", 3: "BULK", 4: "ABSORPTION", 5: "FLOAT", 252: "EXT CONTROL" },
     ledTitle: "💡 ESP32-S3 Status LED (WS2812 Color Codes)",
     ledSubtitle: "The onboard RGB LED on GPIO 48 displays real-time controller state and radio telemetry transmission:",
@@ -1490,9 +1491,65 @@ function updateMainSpeedAge() {
   if (elElapsed) elElapsed.textContent = str;
 }
 
-// Autarky Mode State & Dynamic Countdown
+// Autarkie 2.0 State & Interactive Controls (Relay 3 NC: 12V Wi-Fi + 5G PoE)
 let lastSyncEpochMs = null;
-let lastKnownInverterState = false;
+let lastKnownAutarkyState = {
+  hasLiveFields: false,
+  autarky_mode: false,
+  autarky_tier: 0,
+  autarky_tier_str: 'MANUAL',
+  relay3_net: true,
+  solar_day_active: false,
+  external_load: 0,
+  battery_voltage: 12.3,
+  wifi_reconnects: 0,
+  net_resets: 0,
+};
+
+function publishControlCmd(payload, restQuery) {
+  let sent = false;
+  if (typeof mqttClient !== 'undefined' && mqttClient && mqttClient.connected) {
+    mqttClient.publish('randelab/solar/cmd', JSON.stringify({ ...payload, t: Date.now() }));
+    sent = true;
+    console.log('[Autarkie 2.0 📡] MQTT cmd sent:', payload);
+  }
+  if (window.location.protocol !== 'https:' && restQuery) {
+    const bases = ['', 'http://192.168.1.100', 'http://stamplc.local'];
+    bases.forEach((b) => {
+      fetch(`${b}/api/relay?${restQuery}`, { method: 'GET', cache: 'no-store' }).catch(() => {});
+    });
+    sent = true;
+  }
+  if (!sent) {
+    alert(currentLang === 'de'
+      ? 'Keine MQTT-Verbindung aktiv. Bitte kurz warten oder Telegram-Bot (/autarky, /net) nutzen.'
+      : 'No active MQTT connection. Please wait or use the Telegram bot (/autarky, /net).');
+  }
+}
+
+window.setAutarkyMode = function(enabled) {
+  publishControlCmd(
+    { action: 'autarky', state: Boolean(enabled) },
+    `autarky=${enabled ? '1' : '0'}`
+  );
+  if (el.autarkyBadge) {
+    el.autarkyBadge.textContent = enabled
+      ? (currentLang === 'de' ? 'AKTIVIERE...' : 'ENABLING...')
+      : (currentLang === 'de' ? 'ANWESEND...' : 'MANUAL...');
+  }
+};
+
+window.triggerNetReset = function() {
+  const ok = confirm(currentLang === 'de'
+    ? '12V Wi-Fi & 5G PoE Router (Relais 3 NC) für 4 Sekunden hart neu starten?\nVerbindung ist ca. 45–60s unterbrochen.'
+    : 'Hard power-cycle the 12V Wi-Fi & 5G PoE router (Relay 3 NC) for 4 seconds?\nConnection will drop for ~45–60s.');
+  if (!ok) return;
+  publishControlCmd({ action: 'net', state: 'reset' }, 'net=reset');
+  if (el.autarkyBadge) {
+    el.autarkyBadge.textContent = 'NET RESET (4s)';
+    el.autarkyBadge.className = 'state-pill state-autarky-frost';
+  }
+};
 
 function updateAutarkyPanel(data) {
   if (data) {
@@ -1501,8 +1558,21 @@ function updateAutarkyPanel(data) {
     } else if (lastBeaconTime) {
       lastSyncEpochMs = lastBeaconTime;
     }
-    if (data.relay1_inverter !== undefined) {
-      lastKnownInverterState = Boolean(data.relay1_inverter);
+    if (data.external_load !== undefined && data.external_load !== null) {
+      lastKnownAutarkyState.external_load = Number(data.external_load);
+    }
+    if (data.battery_voltage !== undefined && data.battery_voltage !== null) {
+      lastKnownAutarkyState.battery_voltage = Number(data.battery_voltage);
+    }
+    if (data.autarky_tier !== undefined || data.autarky_tier_str !== undefined || data.relay3_net !== undefined) {
+      lastKnownAutarkyState.hasLiveFields = true;
+      if (data.autarky_mode !== undefined) lastKnownAutarkyState.autarky_mode = Boolean(data.autarky_mode);
+      if (data.autarky_tier !== undefined) lastKnownAutarkyState.autarky_tier = Number(data.autarky_tier);
+      if (data.autarky_tier_str !== undefined) lastKnownAutarkyState.autarky_tier_str = String(data.autarky_tier_str);
+      if (data.relay3_net !== undefined) lastKnownAutarkyState.relay3_net = Boolean(data.relay3_net);
+      if (data.solar_day_active !== undefined) lastKnownAutarkyState.solar_day_active = Boolean(data.solar_day_active);
+      if (data.wifi_reconnects !== undefined) lastKnownAutarkyState.wifi_reconnects = Number(data.wifi_reconnects);
+      if (data.net_resets !== undefined) lastKnownAutarkyState.net_resets = Number(data.net_resets);
     }
   }
 
@@ -1515,45 +1585,88 @@ function updateAutarkyPanel(data) {
   const now = Date.now();
   const elapsedSec = Math.max(0, Math.floor((now - lastSyncEpochMs) / 1000));
   const elapsedMin = Math.floor(elapsedSec / 60);
-
-  // In Autarky mode, cycle is 3600 seconds (1 hour):
-  // 5 minutes (300 sec) burst ON, 55 minutes (3300 sec) sleep OFF.
+  const st = lastKnownAutarkyState;
+  const loadW = (st.battery_voltage * st.external_load);
   const cycleSec = 3600;
-  const burstSec = 300;
 
-  // Active sync burst: within first 5 minutes of cycle
-  const isActiveBurst = lastKnownInverterState && (elapsedSec < burstSec);
-
-  if (isActiveBurst) {
-    const remBurstSec = Math.max(0, burstSec - elapsedSec);
-    const m = Math.floor(remBurstSec / 60);
-    const s = remBurstSec % 60;
-    if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = l.autarkyUnitActive || 'Sync läuft';
-    if (el.autarkyBadge) {
-      el.autarkyBadge.textContent = l.autarkyActive || 'AKTIV (SYNC)';
-      el.autarkyBadge.className = 'state-pill state-autarky-sync';
+  if (st.hasLiveFields) {
+    const tierStr = st.autarky_tier_str;
+    if (el.autarkyWatchdogVal) {
+      el.autarkyWatchdogVal.textContent = `${st.wifi_reconnects} Rec • ${st.net_resets} Rst`;
     }
     if (el.autarkyInverterState) {
-      el.autarkyInverterState.textContent = l.autarkyInvOn || 'EIN (~35W)';
-      el.autarkyInverterState.className = 'detail-val val-green';
+      el.autarkyInverterState.textContent = st.relay3_net ? (l.autarkyInvOn || 'EIN (0W Spule)') : (l.autarkyInvOff || 'AUS (Sleep)');
+      el.autarkyInverterState.className = st.relay3_net ? 'detail-val val-green' : 'detail-val';
+    }
+
+    if (!st.autarky_mode || st.autarky_tier === 0) {
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = loadW.toFixed(1);
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = 'W (12V Load)';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = currentLang === 'de' ? 'ANWESEND (24/7)' : 'PRESENT (24/7)';
+        el.autarkyBadge.className = 'state-pill state-autarky-sleep';
+      }
+    } else if (st.autarky_tier === 1) {
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = loadW.toFixed(1);
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = 'W (12V Load)';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = l.autarkyActive || '24/7 12V-LIVE';
+        el.autarkyBadge.className = 'state-pill state-autarky-sync';
+      }
+    } else if (st.autarky_tier === 2 && tierStr === 'ECO_SOLAR') {
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = loadW.toFixed(1);
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = currentLang === 'de' ? 'W (Solar-Bonus)' : 'W (Solar bonus)';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = currentLang === 'de' ? 'ECO + SONNE' : 'ECO + SUN';
+        el.autarkyBadge.className = 'state-pill state-autarky-eco';
+      }
+    } else if (st.autarky_tier === 2) {
+      const remSleepSec = Math.max(0, cycleSec - (elapsedSec % cycleSec));
+      const m = Math.floor(remSleepSec / 60);
+      const s = remSleepSec % 60;
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = `${m}:${String(s).padStart(2, '0')}`;
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = l.autarkyUnitWait || 'bis Sync';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = l.autarkyStandby || 'ECO (5m/1h)';
+        el.autarkyBadge.className = 'state-pill state-autarky-eco';
+      }
+    } else {
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = `${st.battery_voltage.toFixed(2)}`;
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = currentLang === 'de' ? 'V (Frostschlaf)' : 'V (Frost sleep)';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = currentLang === 'de' ? 'FROSTSCHUTZ' : 'FROST SLEEP';
+        el.autarkyBadge.className = 'state-pill state-autarky-frost';
+      }
     }
   } else {
-    // Sleeping (Standby)
-    let remSleepSec = cycleSec - (elapsedSec % cycleSec);
-    if (remSleepSec < 0) remSleepSec = 0;
-    const m = Math.floor(remSleepSec / 60);
-    const s = remSleepSec % 60;
-    if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = l.autarkyUnitWait || 'bis Sync';
-    if (el.autarkyBadge) {
-      el.autarkyBadge.textContent = l.autarkyStandby || 'STANDBY';
-      el.autarkyBadge.className = 'state-pill state-autarky-sleep';
+    // Fallback for historical Supabase rows without live relay fields
+    if (elapsedMin < 5) {
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = loadW.toFixed(1);
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = 'W (12V Load)';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = l.autarkyActive || '24/7 12V-LIVE';
+        el.autarkyBadge.className = 'state-pill state-autarky-sync';
+      }
+      if (el.autarkyInverterState) {
+        el.autarkyInverterState.textContent = l.autarkyInvOn || 'EIN (0W Spule)';
+        el.autarkyInverterState.className = 'detail-val val-green';
+      }
+    } else {
+      const remSleepSec = Math.max(0, cycleSec - (elapsedSec % cycleSec));
+      const m = Math.floor(remSleepSec / 60);
+      const s = remSleepSec % 60;
+      if (el.autarkyTimerVal) el.autarkyTimerVal.textContent = `${m}:${String(s).padStart(2, '0')}`;
+      if (el.autarkyTimerUnit) el.autarkyTimerUnit.textContent = l.autarkyUnitWait || 'bis Sync';
+      if (el.autarkyBadge) {
+        el.autarkyBadge.textContent = l.autarkyStandby || 'ECO (5m/1h)';
+        el.autarkyBadge.className = 'state-pill state-autarky-eco';
+      }
+      if (el.autarkyInverterState) {
+        el.autarkyInverterState.textContent = l.autarkyInvOff || 'AUS (Sleep)';
+        el.autarkyInverterState.className = 'detail-val';
+      }
     }
-    if (el.autarkyInverterState) {
-      el.autarkyInverterState.textContent = l.autarkyInvOff || 'AUS (0W)';
-      el.autarkyInverterState.className = 'detail-val';
-    }
+    if (el.autarkyWatchdogVal) el.autarkyWatchdogVal.textContent = 'Supabase';
   }
 
   // Update Last Sync display

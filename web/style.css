@@ -592,6 +592,32 @@ body.theme-pinkograph .panel h2 {
   border-color: var(--border);
 }
 
+.state-autarky-eco {
+  color: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+}
+
+.state-autarky-frost {
+  color: var(--accent-orange);
+  border-color: var(--accent-orange);
+}
+
+.autarky-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.autarky-actions .btn-sm {
+  flex: 1;
+  min-width: 72px;
+  text-align: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  padding: 4px 6px;
+}
+
 /* Chart Panel */
 .panel-chart {
   border-top-color: var(--accent-pink);

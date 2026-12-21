@@ -2,8 +2,8 @@ name: Supabase Keepalive
 
 on:
   schedule:
-    # Run every 4 days at 04:00 UTC (well within the 7-day inactivity pause window)
-    - cron: '0 4 */4 * *'
+    # Run every 2 days at 04:00 UTC (well within the 7-day inactivity pause window)
+    - cron: '0 4 */2 * *'
   workflow_dispatch:
 
 jobs:

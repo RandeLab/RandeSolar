@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.8</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.9</span>
           </div>
         </div>
       </div>
@@ -236,34 +236,39 @@
         </div>
       </section>
 
-      <!-- Panel 5: Winter Autarky Mode -->
+      <!-- Panel 5: Winter Autarkie 2.0 Mode -->
       <section class="panel panel-autarky">
-        <h2 id="lblPanelAutarky">Winter-Autarkie (Eco)</h2>
+        <h2 id="lblPanelAutarky">Winter-Autarkie 2.0</h2>
         <div class="panel-body">
           <div class="metric-row">
-            <span class="metric-val" id="autarkyTimerVal" style="font-size: 2.5rem;">--:--</span>
-            <span class="metric-unit" id="autarkyTimerUnit">bis Sync</span>
+            <span class="metric-val" id="autarkyTimerVal" style="font-size: 2.5rem;">--</span>
+            <span class="metric-unit" id="autarkyTimerUnit">W</span>
           </div>
           <div class="state-pill-wrap" style="margin-bottom: 6px;">
-            <span class="state-pill state-autarky-sleep" id="autarkyBadge">STANDBY</span>
+            <span class="state-pill state-autarky-sleep" id="autarkyBadge">ANWESEND (24/7)</span>
           </div>
           <div class="metric-details" style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
             <div class="detail-col">
-              <span class="detail-label" id="lblAutarkyInverter">230V Inverter</span>
-              <span class="detail-val" id="autarkyInverterState">AUS (0W)</span>
+              <span class="detail-label" id="lblAutarkyInverter">12V Netz (R3)</span>
+              <span class="detail-val val-green" id="autarkyInverterState">EIN (0W Spule)</span>
             </div>
             <div class="detail-col align-right">
-              <span class="detail-label" id="lblAutarkyCycle">Zyklus</span>
-              <span class="detail-val val-blue">5m ON / 55m OFF</span>
+              <span class="detail-label" id="lblAutarkyCycle">Schwellen</span>
+              <span class="detail-val val-blue">12.0V / 11.7V</span>
             </div>
             <div class="detail-col">
               <span class="detail-label" id="lblAutarkyLastSync">Letzter Sync</span>
               <span class="detail-val" id="autarkyLastSync">--</span>
             </div>
             <div class="detail-col align-right">
-              <span class="detail-label">Guard</span>
-              <span class="detail-val val-green">&gt; 11.80 V</span>
+              <span class="detail-label">Watchdog</span>
+              <span class="detail-val" id="autarkyWatchdogVal">--</span>
             </div>
+          </div>
+          <div class="autarky-actions">
+            <button class="btn btn-sm" onclick="window.setAutarkyMode(true)" title="Autarkie 2.0 aktivieren (3-stufig auf 12V Relais 3)">🔋 Autarkie</button>
+            <button class="btn btn-sm" onclick="window.setAutarkyMode(false)" title="Anwesend-Modus: 12V-Netz bleibt immer EIN">🏠 24/7</button>
+            <button class="btn btn-sm" onclick="window.triggerNetReset()" title="4s Hard-Reset für 12V Wi-Fi & 5G PoE (Relais 3 NC)">🔄 Net Rst</button>
           </div>
         </div>
       </section>
@@ -641,7 +646,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.8</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.9</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -653,6 +658,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=4.8"></script>
+  <script src="./app.js?v=4.9"></script>
 </body>
 </html>
