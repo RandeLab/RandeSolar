@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.7</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.8</span>
           </div>
         </div>
       </div>
@@ -280,7 +280,8 @@
             <button class="btn btn-sm active" data-hours="1" data-limit="250">1h</button>
             <button class="btn btn-sm" data-hours="6" data-limit="1200">6h</button>
             <button class="btn btn-sm" data-hours="24" data-limit="3000">24h</button>
-            <button class="btn btn-sm" data-hours="168" data-limit="5000" id="btnTimeWeek">1 Woche</button>
+            <button class="btn btn-sm" data-hours="168" data-limit="6000" id="btnTimeWeek">1 Woche</button>
+            <button class="btn btn-sm" data-hours="720" data-limit="25000" id="btnTimeMonth">1 Monat</button>
           </div>
         </div>
         <div class="chart-canvas-wrap">
@@ -640,7 +641,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.7</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.8</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -652,6 +653,6 @@
     </footer>
   </div>
 
-  <script src="./web/app.js?v=4.7"></script>
+  <script src="./web/app.js?v=4.8"></script>
 </body>
 </html>

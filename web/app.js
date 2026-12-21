@@ -361,10 +361,14 @@ window.setTheme = function(theme) {
     moodEl.textContent = getHumanMoodText(lastTelemetryData, currentLang);
   }
 
-  // Timeframe Week button translation
+  // Timeframe Week & Month button translations
   const btnWeek = document.getElementById('btnTimeWeek');
   if (btnWeek) {
     btnWeek.textContent = currentLang === 'de' ? '1 Woche' : '1 week';
+  }
+  const btnMonth = document.getElementById('btnTimeMonth');
+  if (btnMonth) {
+    btnMonth.textContent = currentLang === 'de' ? '1 Monat' : '1 month';
   }
 
   // Diagnostics Footer Signal/Reception label
@@ -506,7 +510,10 @@ function initChart() {
       maxTicksLimit: 7,
       callback: function(val) {
         const dt = new Date(val);
-        if (currentHours >= 48) {
+        if (currentHours >= 240) {
+          const loc = (typeof currentLang !== 'undefined' && currentLang === 'de') ? 'de-CH' : 'en-GB';
+          return dt.toLocaleDateString(loc, { day: '2-digit', month: '2-digit' });
+        } else if (currentHours >= 48) {
           return `${formatDatePrefix(dt, false)} ${formatTime24h(dt, false)}`;
         } else if (currentHours >= 2) {
           return formatTime24h(dt, false);
@@ -1589,38 +1596,98 @@ setInterval(() => {
 const SUPABASE_URL = "https://pakfuetvwpffwfrrxshz.supabase.co";
 const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBha2Z1ZXR2d3BmZndmcnJ4c2h6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwODkwNjIsImV4cCI6MjEwNzY2NTA2Mn0.J4HDEP28BF0fRkmfYqeeaM1urn29lYNUz9k4kQjXWhU";
 
+let historyFetchToken = 0;
+
 async function loadSupabaseHistory(limit = 240, hours = 1) {
+  const myToken = ++historyFetchToken;
+  const targetLimit = limit || 240;
+  document.querySelectorAll('#timeframeSelector button').forEach(b => {
+    b.style.opacity = '';
+    b.style.cursor = '';
+  });
+  const activeBtn = document.querySelector('#timeframeSelector button.active');
+  if (activeBtn && targetLimit > 1000) {
+    activeBtn.style.opacity = '0.6';
+    activeBtn.style.cursor = 'wait';
+  }
+
   try {
     currentHours = hours || 1;
     let rows = [];
-    const targetLimit = limit || 240;
     const pageSize = 1000;
-    let offset = 0;
+    const since = (hours && hours > 0) ? new Date(Date.now() - hours * 3600 * 1000).toISOString() : null;
 
-    while (offset < targetLimit) {
-      const fetchCount = Math.min(pageSize, targetLimit - offset);
-      let url = `${SUPABASE_URL}/rest/v1/solar_telemetry?select=*&order=created_at.desc&limit=${fetchCount}&offset=${offset}`;
-      if (hours && hours > 0) {
-        const since = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-        url = `${SUPABASE_URL}/rest/v1/solar_telemetry?select=*&created_at=gte.${since}&order=created_at.desc&limit=${fetchCount}&offset=${offset}`;
+    const buildUrl = (fetchCount, offset) => {
+      if (since) {
+        return `${SUPABASE_URL}/rest/v1/solar_telemetry?select=*&created_at=gte.${since}&order=created_at.desc&limit=${fetchCount}&offset=${offset}`;
       }
+      return `${SUPABASE_URL}/rest/v1/solar_telemetry?select=*&order=created_at.desc&limit=${fetchCount}&offset=${offset}`;
+    };
 
-      const res = await fetch(url, {
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`
-        }
-      });
+    const headers = {
+      'apikey': SUPABASE_KEY,
+      'Authorization': `Bearer ${SUPABASE_KEY}`
+    };
 
-      if (!res.ok) break;
-      const pageRows = await res.json();
-      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
-      rows = rows.concat(pageRows);
-      if (pageRows.length < fetchCount) break;
-      offset += pageRows.length;
+    const firstCount = Math.min(pageSize, targetLimit);
+    const firstRes = await fetch(buildUrl(firstCount, 0), {
+      headers: { ...headers, 'Prefer': 'count=exact' }
+    });
+    if (myToken !== historyFetchToken || !firstRes.ok) return;
+
+    const firstRows = await firstRes.json();
+    if (myToken !== historyFetchToken) return;
+    if (!Array.isArray(firstRows) || firstRows.length === 0) return;
+    rows = firstRows;
+
+    const contentRange = firstRes.headers.get('content-range');
+    let totalAvailable = null;
+    if (contentRange) {
+      const slashIdx = contentRange.indexOf('/');
+      if (slashIdx >= 0) {
+        const parsed = parseInt(contentRange.slice(slashIdx + 1), 10);
+        if (!Number.isNaN(parsed)) totalAvailable = parsed;
+      }
     }
 
-    if (!Array.isArray(rows) || rows.length === 0) return;
+    if (totalAvailable !== null && rows.length === pageSize && rows.length < Math.min(targetLimit, totalAvailable)) {
+      const maxToFetch = Math.min(targetLimit, totalAvailable);
+      const offsets = [];
+      for (let off = pageSize; off < maxToFetch; off += pageSize) {
+        offsets.push(off);
+      }
+
+      const batchSize = 6;
+      for (let i = 0; i < offsets.length; i += batchSize) {
+        const chunk = offsets.slice(i, i + batchSize);
+        const batchResults = await Promise.all(chunk.map(async (off) => {
+          const fetchCount = Math.min(pageSize, maxToFetch - off);
+          const res = await fetch(buildUrl(fetchCount, off), { headers });
+          if (!res.ok) return [];
+          const data = await res.json();
+          return Array.isArray(data) ? data : [];
+        }));
+        if (myToken !== historyFetchToken) return;
+        for (const pageRows of batchResults) {
+          rows = rows.concat(pageRows);
+        }
+      }
+    } else if (rows.length === firstCount && rows.length < targetLimit) {
+      let offset = rows.length;
+      while (offset < targetLimit) {
+        const fetchCount = Math.min(pageSize, targetLimit - offset);
+        const res = await fetch(buildUrl(fetchCount, offset), { headers });
+        if (myToken !== historyFetchToken || !res.ok) break;
+        const pageRows = await res.json();
+        if (myToken !== historyFetchToken) return;
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        rows = rows.concat(pageRows);
+        if (pageRows.length < fetchCount) break;
+        offset += pageRows.length;
+      }
+    }
+
+    if (myToken !== historyFetchToken || !Array.isArray(rows) || rows.length === 0) return;
 
     // Sort chronologically (oldest to newest)
     rows.reverse();
@@ -1673,10 +1740,11 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
       if (weatherChartInstance.data.datasets[5]) weatherChartInstance.data.datasets[5].data = [];
     }
 
-    // Downsample chart data points if dataset is dense (e.g. 1 week), keeps 60fps rendering
+    // Downsample chart data points if dataset is dense (e.g. 1 week / 1 month), keeps 60fps rendering
     let displayRows = rows;
-    if (rows.length > 800) {
-      const step = Math.ceil(rows.length / 800);
+    const maxPts = currentHours >= 240 ? 1200 : 800;
+    if (rows.length > maxPts) {
+      const step = Math.ceil(rows.length / maxPts);
       displayRows = rows.filter((_, idx) => idx % step === 0 || idx === rows.length - 1);
     }
 
@@ -1771,6 +1839,11 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
     console.log(`[Supabase ⚡] Loaded ${rows.length} historical points for ${currentHours}h!`);
   } catch (err) {
     console.warn('[Supabase] History fetch warning:', err);
+  } finally {
+    if (activeBtn && myToken === historyFetchToken) {
+      activeBtn.style.opacity = '';
+      activeBtn.style.cursor = '';
+    }
   }
 }
 
