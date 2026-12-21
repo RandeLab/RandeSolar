@@ -32,7 +32,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
-static const char* FW_VERSION = "2.5-watchdog";
+static const char* FW_VERSION = "2.6-watchdog";
 static Preferences g_prefs;
 
 // ==================== DALLAS 1-WIRE TEMPERATURE SENSORS ====================
@@ -58,6 +58,9 @@ void updateDallasSensors();
 static bool g_relay1_inverter = false; // Relay 1: Inverter Front Switch (N.O.)
 static bool g_relay2_aux      = false; // Relay 2 Coil (false = de-energized, true = energized)
 static bool g_led_strip_on    = true;  // 12V LED Strip on Relay 2 NC (lit when coil is de-energized / 0)
+static bool g_relay3_net_on   = true;  // 12V Wi-Fi Router on Relay 3 NC (powered ON when coil is 0 / de-energized)
+static bool g_relay3_coil     = false; // Relay 3 Coil (false = de-energized/ON, true = energized/OFF)
+static uint32_t g_netResetUntilMs = 0; // Non-blocking 4s power-cycle timer for Relay 3
 static uint8_t g_lcd_page     = 0;     // 0 = Coconut, 1 = Solar, 2 = Network, 3 = 5G, 4 = Weather, 5 = Temp
 static unsigned long g_lastLcdUpdate = 0;
 
@@ -89,6 +92,21 @@ bool loadAutarkyPref() {
     bool val = g_prefs.getBool("autarky", false);
     g_prefs.end();
     return val;
+}
+
+void saveLastWifiPref(const char* ssid, const char* pass) {
+    g_prefs.begin("randesolar", false);
+    g_prefs.putString("wifi_ssid", ssid);
+    g_prefs.putString("wifi_pass", pass);
+    g_prefs.end();
+}
+
+bool loadLastWifiPref(String& outSsid, String& outPass) {
+    g_prefs.begin("randesolar", true);
+    outSsid = g_prefs.getString("wifi_ssid", "");
+    outPass = g_prefs.getString("wifi_pass", "");
+    g_prefs.end();
+    return outSsid.length() > 0;
 }
 
 static uint8_t  g_stripPulseRemaining = 0;
@@ -132,6 +150,22 @@ void setLedStrip(bool on) {
     setLcdActivity(on ? "STRIP: ON" : "STRIP: OFF", on ? TFT_YELLOW : TFT_DARKGREY);
 }
 
+void setNetRouter(bool on) {
+    g_relay3_net_on = on;
+    bool coilState = !on; // NC contact: coil 0 = Router ON (0W coil draw)
+    g_relay3_coil = coilState;
+    M5StamPLC.writePlcRelay(2, coilState);
+    Serial.printf("[StamPLC 📡] 12V Router (Relay 3 NC) -> %s (Coil: %s)\n",
+                  on ? "ON" : "OFF", coilState ? "ENERGIZED/OPEN" : "DE-ENERGIZED/CLOSED");
+    setLcdActivity(on ? "NET: ON" : "NET: OFF", on ? TFT_CYAN : TFT_RED);
+}
+
+void triggerNetRouterReset() {
+    setNetRouter(false);
+    g_netResetUntilMs = millis() + 4000UL;
+    setLcdActivity("NET RESET", TFT_ORANGE);
+}
+
 void triggerStripPulse(uint8_t count = 3) {
     g_stripPulseRemaining = count * 2;
     g_lastStripPulseMs = millis();
@@ -146,6 +180,8 @@ void setPlcRelay(uint8_t relayIdx, bool state) {
         setLcdActivity(state ? "INV: ON" : "INV: OFF", state ? TFT_GREEN : TFT_RED);
     } else if (relayIdx == 1) {
         setLedStrip(state);
+    } else if (relayIdx == 2) {
+        setNetRouter(state);
     }
 }
 
@@ -1632,14 +1668,32 @@ void handleRelayApi() {
         String s = server.arg("state");
         bool state = (s.toInt() == 1 || s == "true" || s == "on");
         if (s == "toggle") {
-            state = (r == 1) ? !g_relay1_inverter : !g_led_strip_on;
+            if (r == 1) state = !g_relay1_inverter;
+            else if (r == 2) state = !g_led_strip_on;
+            else if (r == 3) state = !g_relay3_net_on;
         }
         if (r == 1) setPlcRelay(0, state);
         else if (r == 2) setLedStrip(state);
-        char resp[160];
-        snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"relay\":%d,\"state\":%s,\"inverter\":%s,\"led_strip\":%s}",
-                 r, state ? "true" : "false", g_relay1_inverter ? "true" : "false", g_led_strip_on ? "true" : "false");
+        else if (r == 3) setNetRouter(state);
+        char resp[200];
+        snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"relay\":%d,\"state\":%s,\"inverter\":%s,\"led_strip\":%s,\"relay3_net\":%s}",
+                 r, state ? "true" : "false", g_relay1_inverter ? "true" : "false",
+                 g_led_strip_on ? "true" : "false", g_relay3_net_on ? "true" : "false");
         server.send(200, "application/json", resp);
+    } else if (server.hasArg("net")) {
+        String s = server.arg("net");
+        if (s == "reset") {
+            triggerNetRouterReset();
+            server.send(200, "application/json", "{\"status\":\"ok\",\"action\":\"net_reset\",\"relay3_net\":false}");
+        } else {
+            bool state = (s == "1" || s == "true" || s == "on");
+            if (s == "toggle") state = !g_relay3_net_on;
+            setNetRouter(state);
+            char resp[160];
+            snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"action\":\"net\",\"relay3_net\":%s}",
+                     g_relay3_net_on ? "true" : "false");
+            server.send(200, "application/json", resp);
+        }
     } else if (server.hasArg("strip")) {
         String s = server.arg("strip");
         bool state = (s == "1" || s == "true" || s == "on");
@@ -1670,10 +1724,10 @@ void handleRelayApi() {
                  g_autarkyMode ? "true" : "false", g_relay1_inverter ? "true" : "false");
         server.send(200, "application/json", resp);
     } else {
-        char resp[220];
-        snprintf(resp, sizeof(resp), "{\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"autarky_mode\":%s,\"autarky_burst\":%s}",
+        char resp[260];
+        snprintf(resp, sizeof(resp), "{\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"relay3_net\":%s,\"autarky_mode\":%s,\"autarky_burst\":%s}",
                  g_relay1_inverter ? "true" : "false", g_relay2_aux ? "true" : "false", g_led_strip_on ? "true" : "false",
-                 g_autarkyMode ? "true" : "false", g_autarkyInBurst ? "true" : "false");
+                 g_relay3_net_on ? "true" : "false", g_autarkyMode ? "true" : "false", g_autarkyInBurst ? "true" : "false");
         server.send(200, "application/json", resp);
     }
 }
@@ -2352,7 +2406,7 @@ void handleLiveApi() {
         "\"cell_down_mbps\":%.2f,\"cell_up_mbps\":%.2f,\"cell_speed_state\":\"%s\",\"cell_speed_epoch\":%lu,"
         "\"wx_temp\":%.1f,\"wx_solar_wm2\":%.1f,\"wx_cloud_pct\":%d,\"wx_rain_mm\":%.2f,\"wx_wind_kmh\":%.1f,\"wx_humidity\":%d,\"wx_pressure\":%.1f,"
         "\"temp_dallas1\":%.1f,\"temp_dallas2\":%.1f,\"temp_plc\":%.1f,\"dallas_count\":%u,"
-        "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,"
+        "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"relay3_net\":%s,"
         "\"autarky_mode\":%s,\"autarky_burst\":%s,"
         "\"buffered_records\":%u,\"ip\":\"%s\",\"gateway_ip\":\"%s\",\"age_sec\":%lu}",
         d.has_data ? "true" : "false",
@@ -2408,6 +2462,7 @@ void handleLiveApi() {
         g_relay1_inverter ? "true" : "false",
         g_relay2_aux ? "true" : "false",
         g_led_strip_on ? "true" : "false",
+        g_relay3_net_on ? "true" : "false",
         g_autarkyMode ? "true" : "false",
         g_autarkyInBurst ? "true" : "false",
         (unsigned int)g_bufferedRecordCount,
@@ -3799,6 +3854,22 @@ void checkTelegramUpdates() {
                                 g_autarkyInBurst = false;
                                 sendTelegramMessage("💤 *Inverter (Relay 1) MANUELL AUSGESCHALTET!*\n230V Netz stromlos (0W Standby).", fromChatId.c_str());
                             }
+                        } else if (cmd.startsWith("/net")) {
+                            if (cmd.indexOf("reset") >= 0 || cmd.indexOf("restart") >= 0) {
+                                sendTelegramMessage("🔄 *12V Router (Relais 3 NC) wird neu gestartet (4s Aus)...*", fromChatId.c_str());
+                                triggerNetRouterReset();
+                            } else if (cmd.indexOf("off") >= 0 || cmd.indexOf("aus") >= 0 || cmd.indexOf("0") >= 0) {
+                                setNetRouter(false);
+                                sendTelegramMessage("📴 *12V Router (Relais 3 NC) AUSGESCHALTET.*", fromChatId.c_str());
+                            } else if (cmd.indexOf("on") >= 0 || cmd.indexOf("ein") >= 0 || cmd.indexOf("1") >= 0) {
+                                setNetRouter(true);
+                                sendTelegramMessage("📡 *12V Router (Relais 3 NC) EINGESCHALTET.*", fromChatId.c_str());
+                            } else {
+                                sendTelegramMessage(g_relay3_net_on
+                                    ? "📡 *12V Router (Relais 3 NC):* EIN (NC, 0W Spule)\nBefehle: `/net reset` | `/net off` | `/net on`"
+                                    : "📴 *12V Router (Relais 3 NC):* AUS\nBefehle: `/net on` | `/net reset`",
+                                    fromChatId.c_str());
+                            }
                         } else if (cmd.startsWith("/ping")) {
                             sendTelegramMessage("🏓 *Pong!* RandeSolar ESP32-S3 ist online und empfängt Bluetooth-Telemetrie.", fromChatId.c_str());
                         } else if (cmd.startsWith("/start") || cmd.startsWith("/help") || cmd.startsWith("/hilfe")) {
@@ -3826,7 +3897,7 @@ void checkTelegramUpdates() {
 static int g_selectedWifiIdx = 0;
 
 void drawWifiMenu(int selected, int countdownSec) {
-    auto& dsp = M5StamPLC.Display();
+    auto& dsp = getDisplayTarget();
     dsp.startWrite();
     dsp.fillScreen(TFT_BLACK);
 
@@ -3937,6 +4008,7 @@ bool connectToWifi(const char* ssid, const char* pass) {
     if (WiFi.status() == WL_CONNECTED) {
         g_activeSsid = ssid;
         g_activePass = pass;
+        saveLastWifiPref(ssid, pass);
         Serial.printf("[WiFi OK] Connected to '%s'! IP: %s\n", ssid, WiFi.localIP().toString().c_str());
         M5StamPLC.setStatusLight(0, 80, 20);
         M5StamPLC.tone(1400, 80);
@@ -3994,8 +4066,15 @@ bool autoScanAndConnect() {
         return connectToWifi(KNOWN_NETWORKS[bestMatchIdx].ssid, KNOWN_NETWORKS[bestMatchIdx].pass);
     }
 
-    Serial.println("[WiFi ⚠️] None of known SSIDs found in scan. Trying default...");
-    return connectToWifi(KNOWN_NETWORKS[0].ssid, KNOWN_NETWORKS[0].pass);
+    String savedSsid, savedPass;
+    if (loadLastWifiPref(savedSsid, savedPass)) {
+        Serial.printf("[WiFi ⚠️] None of known SSIDs found in scan. Trying last-saved '%s'...\n", savedSsid.c_str());
+        return connectToWifi(savedSsid.c_str(), savedPass.c_str());
+    }
+
+    size_t fallbackIdx = (NUM_KNOWN_NETWORKS > 1) ? 1 : 0; // Default to RandeLab Mountain
+    Serial.printf("[WiFi ⚠️] None of known SSIDs found in scan. Trying default '%s'...\n", KNOWN_NETWORKS[fallbackIdx].ssid);
+    return connectToWifi(KNOWN_NETWORKS[fallbackIdx].ssid, KNOWN_NETWORKS[fallbackIdx].pass);
 }
 
 void promptWifiMenu(bool isBoot) {
@@ -4071,6 +4150,9 @@ void maintainWiFiConnection() {
                     configTime(3600, 3600, "pool.ntp.org", "time.google.com");
                 }
             }
+            if (g_activeSsid == WiFi.SSID()) {
+                saveLastWifiPref(WiFi.SSID().c_str(), g_activePass.c_str());
+            }
             Serial.printf("[WiFi ✅] Connected/Reconnected! IP: %s (reconnects=%u)\n",
                 WiFi.localIP().toString().c_str(), (unsigned int)g_wifiReconnectCount);
             setLcdActivity("WIFI OK", TFT_GREEN);
@@ -4090,8 +4172,25 @@ void maintainWiFiConnection() {
     if (millis() - g_lastWifiRetryMs >= 25000UL) {
         g_lastWifiRetryMs = millis();
         g_wifiRetryAttempts++;
-        const char* targetSsid = g_activeSsid.length() > 0 ? g_activeSsid.c_str() : KNOWN_NETWORKS[0].ssid;
-        const char* targetPass = g_activeSsid.length() > 0 ? g_activePass.c_str() : KNOWN_NETWORKS[0].pass;
+        if (g_wifiRetryAttempts == 1) {
+            if (g_activeSsid.length() == 0) {
+                String savedSsid, savedPass;
+                if (loadLastWifiPref(savedSsid, savedPass)) {
+                    g_activeSsid = savedSsid;
+                    g_activePass = savedPass;
+                } else {
+                    size_t fallbackIdx = (NUM_KNOWN_NETWORKS > 1) ? 1 : 0;
+                    g_activeSsid = KNOWN_NETWORKS[fallbackIdx].ssid;
+                    g_activePass = KNOWN_NETWORKS[fallbackIdx].pass;
+                }
+            }
+        } else {
+            size_t idx = (g_wifiRetryAttempts - 1) % NUM_KNOWN_NETWORKS;
+            g_activeSsid = KNOWN_NETWORKS[idx].ssid;
+            g_activePass = KNOWN_NETWORKS[idx].pass;
+        }
+        const char* targetSsid = g_activeSsid.c_str();
+        const char* targetPass = g_activePass.c_str();
         if (g_wifiRetryAttempts % 4 == 0) {
             WiFi.disconnect(true, true);
             delay(50);
@@ -4134,9 +4233,10 @@ void setup() {
         Serial.println("[Display ⚠️] M5Canvas allocation failed - falling back to direct rendering");
     }
 
-    // Initial safe relay states (Inverter OFF by default on boot)
+    // Initial safe relay states (Inverter OFF, Relay 2 NC & Relay 3 NC closed/ON)
     M5StamPLC.writePlcRelay(0, false);
     M5StamPLC.writePlcRelay(1, false);
+    M5StamPLC.writePlcRelay(2, false);
 
     // Initial soft blue startup
     setPixel(0, 10, 30);
@@ -4165,8 +4265,15 @@ void setup() {
     if (!autoScanAndConnect()) {
         Serial.println("[WiFi ⚠️] Boot Wi-Fi unavailable — continuing directly in autonomous BLE + Watchdog mode!");
         if (g_activeSsid.length() == 0) {
-            g_activeSsid = KNOWN_NETWORKS[0].ssid;
-            g_activePass = KNOWN_NETWORKS[0].pass;
+            String savedSsid, savedPass;
+            if (loadLastWifiPref(savedSsid, savedPass)) {
+                g_activeSsid = savedSsid;
+                g_activePass = savedPass;
+            } else {
+                size_t fallbackIdx = (NUM_KNOWN_NETWORKS > 1) ? 1 : 0;
+                g_activeSsid = KNOWN_NETWORKS[fallbackIdx].ssid;
+                g_activePass = KNOWN_NETWORKS[fallbackIdx].pass;
+            }
         }
         g_lastWifiRetryMs = millis();
     }
@@ -4357,6 +4464,12 @@ void loop() {
         }
     }
 
+    // Non-blocking 4s power-cycle timer for 12V Router on Relay 3 NC
+    if (g_netResetUntilMs > 0 && millis() >= g_netResetUntilMs) {
+        g_netResetUntilMs = 0;
+        setNetRouter(true);
+    }
+
     // Update LCD Dashboard every 1000 ms
     static uint32_t lastLcdUpdate = 0;
     if (millis() - lastLcdUpdate >= 1000) {
@@ -4422,7 +4535,7 @@ void loop() {
         if (d.has_data && mqttClient.connected()) {
             int wifiRssi = WiFi.RSSI();
             int wifiQual = constrain(2 * (wifiRssi + 100), 0, 100);
-            char json[1100];
+            char json[1200];
             snprintf(json, sizeof(json),
                 "{\"solar_power\":%u,\"panel_voltage\":%.2f,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
                 "\"yield_today_wh\":%lu,\"external_load\":%.2f,\"charge_state\":%u,\"state_str\":\"%s\","
@@ -4433,7 +4546,7 @@ void loop() {
                 "\"cell_mode\":\"%s\",\"cell_band\":\"%s\",\"cell_operator\":\"%s\",\"cell_id\":\"%s\",\"cell_temp\":%.1f,"
                 "\"cell_down_mbps\":%.2f,\"cell_up_mbps\":%.2f,\"cell_speed_epoch\":%lu,"
                 "\"temp_dallas1\":%.1f,\"temp_dallas2\":%.1f,\"temp_plc\":%.1f,\"dallas_count\":%u,"
-                "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"buffered_records\":%u,\"age_sec\":0}",
+                "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"relay3_net\":%s,\"buffered_records\":%u,\"age_sec\":0}",
                 d.solar_power,
                 d.panel_voltage,
                 d.battery_voltage,
@@ -4475,6 +4588,7 @@ void loop() {
                 g_relay1_inverter ? "true" : "false",
                 g_relay2_aux ? "true" : "false",
                 g_led_strip_on ? "true" : "false",
+                g_relay3_net_on ? "true" : "false",
                 (unsigned int)g_bufferedRecordCount
             );
             mqttClient.publish(MQTT_TOPIC, json);
