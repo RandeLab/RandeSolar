@@ -26,10 +26,14 @@
 #include "mbedtls/aes.h"
 #include <time.h>
 #include <LittleFS.h>
+#include <Preferences.h>
 #include <ArduinoJson.h>
 #include "secrets.h"
 #include <OneWire.h>
 #include <DallasTemperature.h>
+
+static const char* FW_VERSION = "2.5-watchdog";
+static Preferences g_prefs;
 
 // ==================== DALLAS 1-WIRE TEMPERATURE SENSORS ====================
 // StamPLC Grove Port A (RED): Pin 1 = GPIO 1 (DATA), Pin 3 = 5V, Pin 4 = GND
@@ -60,12 +64,32 @@ static unsigned long g_lastLcdUpdate = 0;
 // ==================== AUTARKY TIMED BURST CONTROLLER ====================
 // Runs 6000W Inverter for 5 minutes once every hour (55 min sleeping)
 // Cuts 230V idle draw by ~92% during winter off-grid periods.
-static bool     g_autarkyMode         = true;        // Autarky mode active!
-static bool     g_autarkyInBurst      = true;        // Start with active 5-min burst on boot
+static bool     g_autarkyMode         = false;       // Loaded from NVS in setup()
+static bool     g_autarkyInBurst      = false;       // Activated only when autarky mode is enabled
 static uint32_t g_autarkyCycleStartMs = 0;           // Cycle anchor
 static uint32_t g_autarkyBurstStartMs = 0;           // Burst anchor
 
+// Wi-Fi Watchdog State (active non-blocking reconnect + hard STA reset)
+static bool     g_wifiWasConnected   = false;
+static bool     g_netServicesStarted = false;
+static uint32_t g_wifiReconnectCount = 0;
+static uint32_t g_wifiRetryAttempts  = 0;
+static uint32_t g_lastWifiRetryMs    = 0;
+
 void updateAutarkySchedule();
+
+void saveAutarkyPref(bool enabled) {
+    g_prefs.begin("randesolar", false);
+    g_prefs.putBool("autarky", enabled);
+    g_prefs.end();
+}
+
+bool loadAutarkyPref() {
+    g_prefs.begin("randesolar", true);
+    bool val = g_prefs.getBool("autarky", false);
+    g_prefs.end();
+    return val;
+}
 
 static uint8_t  g_stripPulseRemaining = 0;
 static uint32_t g_lastStripPulseMs = 0;
@@ -246,21 +270,25 @@ float readSolarPanelVoltage() {
 }
 
 // ==================== OFFLINE RESILIENT FLASH STORAGE (LittleFS) ====================
-// Compact 16-byte binary record for power-loss resilient ring buffer in onboard flash
+// Compact 20-byte binary record (v2) with Dallas 1-Wire temperatures
 struct __attribute__((packed)) OfflineSolarRecord {
-    uint32_t timestamp;      // Unix timestamp (or millis() offset if NTP not available)
+    uint32_t timestamp;      // Unix timestamp (or uptime sec if NTP not available)
     uint16_t solar_power;    // Watts
     uint16_t battery_voltage;// V * 100 (e.g. 1252 = 12.52V)
     int16_t  battery_current;// A * 10 (e.g. 25 = 2.5A)
     uint32_t yield_today_wh; // Wh today
     uint8_t  charge_state;   // 0=Off, 3=Bulk, 4=Abs, 5=Float
-    uint8_t  flags;          // Bit 0: time is real NTP (1) or uptime offset (0)
+    uint8_t  flags;          // Bit 0: NTP valid, Bit 1: temp_dallas1 valid, Bit 2: temp_dallas2 valid
+    int16_t  temp_dallas1;   // Celsius * 10 (e.g. 86 = 8.6 C), -9990 = invalid
+    int16_t  temp_dallas2;   // Celsius * 10, -9990 = invalid
 };
 
-static const char* OFFLINE_BUFFER_PATH = "/solar_buffer.bin";
-static const size_t MAX_OFFLINE_RECORDS = 35000; // ~560 KB of flash (holds ~48.6 days of 24/7 continuous 2-min samples)
+static const char* OFFLINE_BUFFER_PATH = "/solar_buffer_v2.bin";
+static const size_t MAX_OFFLINE_RECORDS = 28000; // ~560 KB of flash (~38.8 days of 2-min samples)
 static uint32_t g_bufferedRecordCount = 0;
 static bool g_littleFsReady = false;
+
+extern WebServer server;
 
 void initOfflineStorage() {
     if (!LittleFS.begin(true)) {
@@ -326,14 +354,29 @@ void storeOfflineRecord(const SolarData& d) {
     rec.yield_today_wh = d.yield_today_wh;
     rec.charge_state = d.charge_state;
 
+    if (g_dallasTemp1 > -50.0f && g_dallasTemp1 < 125.0f) {
+        rec.temp_dallas1 = (int16_t)roundf(g_dallasTemp1 * 10.0f);
+        rec.flags |= 2;
+    } else {
+        rec.temp_dallas1 = -9990;
+    }
+
+    if (g_dallasTemp2 > -50.0f && g_dallasTemp2 < 125.0f) {
+        rec.temp_dallas2 = (int16_t)roundf(g_dallasTemp2 * 10.0f);
+        rec.flags |= 4;
+    } else {
+        rec.temp_dallas2 = -9990;
+    }
+
     // Append to file
     File f = LittleFS.open(OFFLINE_BUFFER_PATH, "a");
     if (f) {
         f.write((uint8_t*)&rec, sizeof(OfflineSolarRecord));
         f.close();
         g_bufferedRecordCount++;
-        Serial.printf("[LittleFS 📦] Buffered record #%u to flash (%u W, %.2f V, %.1f A)\n", 
-            g_bufferedRecordCount, d.solar_power, d.battery_voltage, d.battery_current);
+        Serial.printf("[LittleFS 📦] Buffered record #%u to flash (%u W, %.2f V, %.1f A, T1=%.1f C)\n", 
+            g_bufferedRecordCount, d.solar_power, d.battery_voltage, d.battery_current,
+            (rec.flags & 2) ? (rec.temp_dallas1 / 10.0f) : -999.0f);
     }
 }
 
@@ -363,7 +406,7 @@ void drainOfflineRecordsToCloud() {
     secClient.setTimeout(6500);
 
     size_t recordsProcessed = 0;
-    while (f.available() >= (int)sizeof(OfflineSolarRecord) && recordsProcessed < 250) { // Sync up to 250 records per 2-min cycle
+    while (f.available() >= (int)sizeof(OfflineSolarRecord) && recordsProcessed < 500) { // Sync up to 500 records per 2-min cycle
         size_t count = 0;
         for (size_t i = 0; i < BATCH_SIZE && f.available() >= (int)sizeof(OfflineSolarRecord); i++) {
             if (f.read((uint8_t*)&batch[i], sizeof(OfflineSolarRecord)) == sizeof(OfflineSolarRecord)) {
@@ -373,11 +416,18 @@ void drainOfflineRecordsToCloud() {
 
         if (count > 0) {
             String jsonArray = "[";
-            jsonArray.reserve(count * 200);
+            jsonArray.reserve(count * 260);
             for (size_t i = 0; i < count; i++) {
-                char item[260];
+                char item[320];
                 float v = batch[i].battery_voltage / 100.0f;
                 float a = batch[i].battery_current / 10.0f;
+
+                char t1Str[16], t2Str[16];
+                if (batch[i].flags & 2) snprintf(t1Str, sizeof(t1Str), "%.1f", batch[i].temp_dallas1 / 10.0f);
+                else strncpy(t1Str, "null", sizeof(t1Str));
+
+                if (batch[i].flags & 4) snprintf(t2Str, sizeof(t2Str), "%.1f", batch[i].temp_dallas2 / 10.0f);
+                else strncpy(t2Str, "null", sizeof(t2Str));
                 
                 if (batch[i].flags & 1) {
                     // Has real unix timestamp
@@ -389,16 +439,20 @@ void drainOfflineRecordsToCloud() {
 
                     snprintf(item, sizeof(item),
                         "{\"created_at\":\"%s\",\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
-                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\"}",
+                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
+                        "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
                         timeIso, batch[i].solar_power, v, a,
-                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state)
+                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
+                        t1Str, t2Str
                     );
                 } else {
                     snprintf(item, sizeof(item),
                         "{\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
-                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\"}",
+                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
+                        "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
                         batch[i].solar_power, v, a,
-                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state)
+                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
+                        t1Str, t2Str
                     );
                 }
 
@@ -427,6 +481,8 @@ void drainOfflineRecordsToCloud() {
                 http.end();
             }
         }
+        server.handleClient();
+        ArduinoOTA.handle();
         delay(50);
         yield();
     }
@@ -1600,11 +1656,14 @@ void handleRelayApi() {
     } else if (server.hasArg("autarky")) {
         String s = server.arg("autarky");
         g_autarkyMode = (s == "1" || s == "true" || s == "on");
+        saveAutarkyPref(g_autarkyMode);
         if (g_autarkyMode) {
             g_autarkyCycleStartMs = millis();
             g_autarkyBurstStartMs = millis();
             g_autarkyInBurst = true;
             setPlcRelay(0, true);
+        } else {
+            g_autarkyInBurst = false;
         }
         char resp[180];
         snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"action\":\"autarky\",\"autarky_mode\":%s,\"inverter\":%s}",
@@ -2280,9 +2339,10 @@ void handleLiveApi() {
     int wifiRssi = WiFi.RSSI();
     int wifiQual = constrain(2 * (wifiRssi + 100), 0, 100);
 
-    char json[1600];
+    char json[1800];
     snprintf(json, sizeof(json),
-        "{\"has_data\":%s,\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,\"panel_voltage\":%.2f,"
+        "{\"has_data\":%s,\"fw_version\":\"%s\",\"uptime_sec\":%lu,\"wifi_reconnects\":%u,"
+        "\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,\"panel_voltage\":%.2f,"
         "\"yield_today_wh\":%lu,\"external_load\":%.2f,\"charge_state\":%u,\"state_str\":\"%s\","
         "\"charger_error\":%u,\"ble_rssi\":%d,\"wifi_rssi\":%d,\"wifi_quality_pct\":%d,\"wifi_channel\":%d,"
         "\"chip_temp\":%.1f,\"free_heap_kb\":%u,\"net_mbps\":%.2f,\"net_up_mbps\":%.2f,"
@@ -2296,6 +2356,9 @@ void handleLiveApi() {
         "\"autarky_mode\":%s,\"autarky_burst\":%s,"
         "\"buffered_records\":%u,\"ip\":\"%s\",\"gateway_ip\":\"%s\",\"age_sec\":%lu}",
         d.has_data ? "true" : "false",
+        FW_VERSION,
+        (unsigned long)(millis() / 1000),
+        (unsigned int)g_wifiReconnectCount,
         d.solar_power,
         d.battery_voltage,
         d.battery_current,
@@ -2392,11 +2455,16 @@ void handleBufferApi() {
     OfflineSolarRecord rec;
     while (f.read((uint8_t*)&rec, sizeof(OfflineSolarRecord)) == sizeof(OfflineSolarRecord) && readCount < 100) {
         if (readCount > 0) json += ",";
-        char buf[200];
+        char t1Str[16], t2Str[16];
+        if (rec.flags & 2) snprintf(t1Str, sizeof(t1Str), "%.1f", rec.temp_dallas1 / 10.0f);
+        else strncpy(t1Str, "null", sizeof(t1Str));
+        if (rec.flags & 4) snprintf(t2Str, sizeof(t2Str), "%.1f", rec.temp_dallas2 / 10.0f);
+        else strncpy(t2Str, "null", sizeof(t2Str));
+        char buf[260];
         snprintf(buf, sizeof(buf),
-            "{\"timestamp\":%u,\"solar_w\":%u,\"batt_v\":%.2f,\"batt_a\":%.1f,\"yield_wh\":%lu,\"state\":\"%s\"}",
+            "{\"timestamp\":%u,\"solar_w\":%u,\"batt_v\":%.2f,\"batt_a\":%.1f,\"yield_wh\":%lu,\"state\":\"%s\",\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
             rec.timestamp, rec.solar_power, rec.battery_voltage / 100.0f, rec.battery_current / 10.0f,
-            (unsigned long)rec.yield_today_wh, getChargeStateName(rec.charge_state)
+            (unsigned long)rec.yield_today_wh, getChargeStateName(rec.charge_state), t1Str, t2Str
         );
         json += buf;
         readCount++;
@@ -2410,7 +2478,7 @@ void handleBufferCsv() {
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.sendHeader("Content-Disposition", "attachment; filename=\"randesolar_buffer.csv\"");
     if (!g_littleFsReady || !LittleFS.exists(OFFLINE_BUFFER_PATH)) {
-        server.send(200, "text/csv", "timestamp,solar_w,batt_v,batt_a,yield_wh,state\n");
+        server.send(200, "text/csv", "timestamp,solar_w,batt_v,batt_a,yield_wh,state,temp_dallas1,temp_dallas2\n");
         return;
     }
 
@@ -2422,18 +2490,52 @@ void handleBufferCsv() {
 
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "text/csv", "");
-    server.sendContent("timestamp,solar_w,batt_v,batt_a,yield_wh,state\n");
+    server.sendContent("timestamp,solar_w,batt_v,batt_a,yield_wh,state,temp_dallas1,temp_dallas2\n");
 
     OfflineSolarRecord rec;
-    char line[128];
+    char line[160];
+    char t1Str[16], t2Str[16];
     while (f.read((uint8_t*)&rec, sizeof(OfflineSolarRecord)) == sizeof(OfflineSolarRecord)) {
-        snprintf(line, sizeof(line), "%u,%u,%.2f,%.1f,%lu,%s\n",
+        if (rec.flags & 2) snprintf(t1Str, sizeof(t1Str), "%.1f", rec.temp_dallas1 / 10.0f);
+        else t1Str[0] = '\0';
+        if (rec.flags & 4) snprintf(t2Str, sizeof(t2Str), "%.1f", rec.temp_dallas2 / 10.0f);
+        else t2Str[0] = '\0';
+        snprintf(line, sizeof(line), "%u,%u,%.2f,%.1f,%lu,%s,%s,%s\n",
             rec.timestamp, rec.solar_power, rec.battery_voltage / 100.0f, rec.battery_current / 10.0f,
-            (unsigned long)rec.yield_today_wh, getChargeStateName(rec.charge_state));
+            (unsigned long)rec.yield_today_wh, getChargeStateName(rec.charge_state), t1Str, t2Str);
         server.sendContent(line);
     }
     f.close();
     server.sendContent("");
+}
+
+void handleTestApi() {
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    String action = server.hasArg("action") ? server.arg("action") : "";
+    if (action == "buffer_now") {
+        SolarData d;
+        portENTER_CRITICAL(&g_mux);
+        d = g_data;
+        portEXIT_CRITICAL(&g_mux);
+        if (!d.has_data) {
+            server.send(409, "application/json", "{\"status\":\"error\",\"action\":\"buffer_now\",\"msg\":\"No BLE telemetry received yet\"}");
+            return;
+        }
+        storeOfflineRecord(d);
+        char resp[220];
+        snprintf(resp, sizeof(resp),
+            "{\"status\":\"ok\",\"action\":\"buffer_now\",\"buffered_records\":%u,\"temp_dallas1\":%.1f,\"temp_dallas2\":%.1f}",
+            (unsigned int)g_bufferedRecordCount, g_dallasTemp1, g_dallasTemp2);
+        server.send(200, "application/json", resp);
+    } else if (action == "wifi_drop") {
+        server.send(200, "application/json", "{\"status\":\"ok\",\"action\":\"wifi_drop\",\"msg\":\"Disconnecting Wi-Fi; watchdog will reconnect shortly\"}");
+        delay(150);
+        WiFi.disconnect(false);
+        g_wifiWasConnected = false;
+        g_lastWifiRetryMs = millis() - 18000UL;
+    } else {
+        server.send(200, "application/json", "{\"status\":\"ok\",\"available_actions\":[\"buffer_now\",\"wifi_drop\"]}");
+    }
 }
 
 void handleSpeedtestApi() {
@@ -3642,9 +3744,12 @@ void checkTelegramUpdates() {
                         } else if (cmd.startsWith("/autark")) {
                             if (cmd.indexOf("off") >= 0 || cmd.indexOf("aus") >= 0 || cmd.indexOf("0") >= 0) {
                                 g_autarkyMode = false;
+                                g_autarkyInBurst = false;
+                                saveAutarkyPref(false);
                                 sendTelegramMessage("🔌 *Autarkie-Modus DEAKTIVIERT:*\nInverter läuft jetzt nur noch auf manuelle Steuerung.", fromChatId.c_str());
                             } else if (cmd.indexOf("on") >= 0 || cmd.indexOf("ein") >= 0 || cmd.indexOf("1") >= 0) {
                                 g_autarkyMode = true;
+                                saveAutarkyPref(true);
                                 g_autarkyCycleStartMs = millis();
                                 g_autarkyBurstStartMs = millis();
                                 g_autarkyInBurst = true;
@@ -3809,9 +3914,14 @@ bool connectToWifi(const char* ssid, const char* pass) {
     dsp.setCursor(6, 34);
     dsp.print(ssid);
 
+    g_activeSsid = ssid;
+    g_activePass = pass;
+
     WiFi.disconnect(true);
     delay(100);
     WiFi.mode(WIFI_STA);
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(true);
     WiFi.begin(ssid, pass);
 
     Serial.printf("[WiFi] Connecting to '%s'", ssid);
@@ -3941,9 +4051,74 @@ void promptWifiMenu(bool isBoot) {
     renderLcdDashboard();
 }
 
+void maintainWiFiConnection() {
+    if (WiFi.status() == WL_CONNECTED) {
+        if (!g_wifiWasConnected) {
+            g_wifiWasConnected = true;
+            if (g_wifiRetryAttempts > 0) {
+                g_wifiReconnectCount++;
+                g_wifiRetryAttempts = 0;
+            }
+            if (!g_netServicesStarted) {
+                MDNS.begin(MDNS_HOST);
+                setupOTA();
+                configTime(3600, 3600, "pool.ntp.org", "time.google.com");
+                g_netServicesStarted = true;
+            } else {
+                MDNS.end();
+                MDNS.begin(MDNS_HOST);
+                if (time(nullptr) < 1700000000) {
+                    configTime(3600, 3600, "pool.ntp.org", "time.google.com");
+                }
+            }
+            Serial.printf("[WiFi ✅] Connected/Reconnected! IP: %s (reconnects=%u)\n",
+                WiFi.localIP().toString().c_str(), (unsigned int)g_wifiReconnectCount);
+            setLcdActivity("WIFI OK", TFT_GREEN);
+        }
+        return;
+    }
+
+    // Disconnected
+    if (g_wifiWasConnected) {
+        g_wifiWasConnected = false;
+        g_lastWifiRetryMs = millis();
+        Serial.println("[WiFi ⚠️] Connection lost! Watchdog armed.");
+        setLcdActivity("WIFI LOST", TFT_RED);
+        return;
+    }
+
+    if (millis() - g_lastWifiRetryMs >= 25000UL) {
+        g_lastWifiRetryMs = millis();
+        g_wifiRetryAttempts++;
+        const char* targetSsid = g_activeSsid.length() > 0 ? g_activeSsid.c_str() : KNOWN_NETWORKS[0].ssid;
+        const char* targetPass = g_activeSsid.length() > 0 ? g_activePass.c_str() : KNOWN_NETWORKS[0].pass;
+        if (g_wifiRetryAttempts % 4 == 0) {
+            WiFi.disconnect(true, true);
+            delay(50);
+            WiFi.mode(WIFI_OFF);
+            delay(100);
+            WiFi.mode(WIFI_STA);
+            WiFi.persistent(false);
+            WiFi.setAutoReconnect(true);
+            Serial.printf("[WiFi 🔄] Hard STA driver reset & reconnect attempt #%u to '%s'...\n",
+                (unsigned int)g_wifiRetryAttempts, targetSsid);
+        } else {
+            WiFi.disconnect(false);
+            Serial.printf("[WiFi 🔄] Watchdog reconnect attempt #%u to '%s'...\n",
+                (unsigned int)g_wifiRetryAttempts, targetSsid);
+        }
+        WiFi.begin(targetSsid, targetPass);
+        setLcdActivity("WIFI RETRY", TFT_YELLOW);
+    }
+}
+
 void setup() {
     Serial.begin(115200);
     delay(500);
+
+    // Load persisted Autarky mode preference from NVS (default: false)
+    g_autarkyMode = loadAutarkyPref();
+    Serial.printf("[Autarky 💾] Loaded persisted mode from NVS: %s\n", g_autarkyMode ? "ON" : "OFF");
 
     // Initialize M5StamPLC hardware (LCD, Relays, Inputs, Buttons, Buzzer)
     M5StamPLC.begin();
@@ -3986,10 +4161,14 @@ void setup() {
     Serial.printf("  MQTT Broker:   %s:%d\n", MQTT_BROKER, MQTT_PORT);
     Serial.println("========================================\n");
 
-    // Auto-detect & connect to strongest known Wi-Fi network on boot (RandeLab, PintOfWorms, etc.)
+    // Auto-detect & connect to strongest known Wi-Fi network on boot (non-blocking fallback)
     if (!autoScanAndConnect()) {
-        Serial.println("[WiFi] Auto-connect failed, launching Wi-Fi menu...");
-        promptWifiMenu(false);
+        Serial.println("[WiFi ⚠️] Boot Wi-Fi unavailable — continuing directly in autonomous BLE + Watchdog mode!");
+        if (g_activeSsid.length() == 0) {
+            g_activeSsid = KNOWN_NETWORKS[0].ssid;
+            g_activePass = KNOWN_NETWORKS[0].pass;
+        }
+        g_lastWifiRetryMs = millis();
     }
 
     // Configure MQTT
@@ -4002,6 +4181,7 @@ void setup() {
     server.on("/api/live", handleLiveApi);
     server.on("/api/buffer", handleBufferApi);
     server.on("/api/buffer/csv", handleBufferCsv);
+    server.on("/api/test", handleTestApi);
     server.on("/api/speedtest", handleSpeedtestApi);
     server.on("/api/wifi/scan", handleWifiScanApi);
     server.on("/api/led", handleLedApi);
@@ -4019,12 +4199,13 @@ void setup() {
             Serial.printf("[mDNS] http://%s.local\n", MDNS_HOST);
         }
         setupOTA();
-        setPixel(0, 30, 15); // Green confirmation flash
-        for (int i = 0; i < 40; i++) { ArduinoOTA.handle(); server.handleClient(); delay(50); } // 2s boot OTA rescue window
-
         // Sync time via NTP (Europe/Zurich: UTC+1 with 1h daylight saving = UTC+2 in summer)
         configTime(3600, 3600, "pool.ntp.org", "time.google.com");
         Serial.println("[NTP] Time synchronization requested");
+        g_wifiWasConnected = true;
+        g_netServicesStarted = true;
+        setPixel(0, 30, 15); // Green confirmation flash
+        for (int i = 0; i < 40; i++) { ArduinoOTA.handle(); server.handleClient(); delay(50); } // 2s boot OTA rescue window
 
         // Initial Teltonika 5G Gateway fetch
         fetchTeltonika5GMetrics(true);
@@ -4054,15 +4235,18 @@ void setup() {
 
     // Send Telegram startup message ONLY after BLE + Wi-Fi + WebServer are all running cleanly
     if (WiFi.status() == WL_CONNECTED) {
-        char bootMsg[420];
+        char bootMsg[500];
         snprintf(bootMsg, sizeof(bootMsg),
             "🚀 *RandeSolar ESP32-S3 online (OTA)!* 🔌\n"
+            "FW: `%s` | Autarkie: *%s*\n"
             "Verbunden mit Wi-Fi *%s* (IP: `%s`).\n"
             "🌡️ Chip: *%.1f °C* (%u KB RAM frei)\n"
             "🌐 5G Speed: ⬇️ *%.2f Mbit/s* | ⬆️ *%.2f Mbit/s*\n"
             "📡 5G Signal: *%d dBm* (SINR: *%d dB* • %s)\n"
             "🏓 Latenz: *%u ms* (Router: *%u ms*)\n"
             "Sende /status oder /speed für Live-Telemetrie.",
+            FW_VERSION,
+            g_autarkyMode ? "AN" : "AUS",
             WiFi.SSID().c_str(),
             WiFi.localIP().toString().c_str(),
             temperatureRead(),
@@ -4092,6 +4276,7 @@ void loop() {
     M5StamPLC.update();
     ArduinoOTA.handle();
     server.handleClient();
+    maintainWiFiConnection();
     reconnectMQTT();
     mqttClient.loop();
     updateDallasSensors();
