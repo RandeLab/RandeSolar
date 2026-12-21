@@ -32,7 +32,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
-static const char* FW_VERSION = "2.6-watchdog";
+static const char* FW_VERSION = "2.6.1-watchdog";
 static Preferences g_prefs;
 
 // ==================== DALLAS 1-WIRE TEMPERATURE SENSORS ====================
@@ -420,6 +420,10 @@ void storeOfflineRecord(const SolarData& d) {
 void drainOfflineRecordsToCloud() {
     if (!g_littleFsReady || WiFi.status() != WL_CONNECTED || g_bufferedRecordCount == 0) return;
 
+    time_t nowTime = time(nullptr);
+    if (nowTime < 1700000000) return; // Wait for NTP so all records get a valid ISO created_at
+    uint32_t uptimeSec = millis() / 1000;
+
     File f = LittleFS.open(OFFLINE_BUFFER_PATH, "r");
     if (!f) return;
 
@@ -465,32 +469,26 @@ void drainOfflineRecordsToCloud() {
                 if (batch[i].flags & 4) snprintf(t2Str, sizeof(t2Str), "%.1f", batch[i].temp_dallas2 / 10.0f);
                 else strncpy(t2Str, "null", sizeof(t2Str));
                 
+                time_t recTime;
                 if (batch[i].flags & 1) {
-                    // Has real unix timestamp
-                    time_t t = batch[i].timestamp;
-                    struct tm tmInfo;
-                    gmtime_r(&t, &tmInfo);
-                    char timeIso[32];
-                    strftime(timeIso, sizeof(timeIso), "%Y-%m-%dT%H:%M:%SZ", &tmInfo);
-
-                    snprintf(item, sizeof(item),
-                        "{\"created_at\":\"%s\",\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
-                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
-                        "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
-                        timeIso, batch[i].solar_power, v, a,
-                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
-                        t1Str, t2Str
-                    );
+                    recTime = batch[i].timestamp;
                 } else {
-                    snprintf(item, sizeof(item),
-                        "{\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
-                        "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
-                        "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
-                        batch[i].solar_power, v, a,
-                        (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
-                        t1Str, t2Str
-                    );
+                    uint32_t ageSec = (uptimeSec >= batch[i].timestamp) ? (uptimeSec - batch[i].timestamp) : 0;
+                    recTime = nowTime - ageSec;
                 }
+                struct tm tmInfo;
+                gmtime_r(&recTime, &tmInfo);
+                char timeIso[32];
+                strftime(timeIso, sizeof(timeIso), "%Y-%m-%dT%H:%M:%SZ", &tmInfo);
+
+                snprintf(item, sizeof(item),
+                    "{\"created_at\":\"%s\",\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
+                    "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
+                    "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
+                    timeIso, batch[i].solar_power, v, a,
+                    (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
+                    t1Str, t2Str
+                );
 
                 jsonArray += item;
                 if (i < count - 1) jsonArray += ",";
