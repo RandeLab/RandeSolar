@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.9-boot-restore";
+static const char* FW_VERSION = "2.7.10-p0-autoreturn";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -111,6 +111,8 @@ static bool     g_checkin24hActive    = false;       // True during 24h auto saf
 static bool     g_checkin24hNotified  = false;       // True after Telegram check-in ping sent
 static uint32_t g_checkin24hStartMs   = 0;           // Start timestamp of 5m check-in window
 static uint32_t g_lastLocalButtonMs   = 0;           // Physical StamPLC button press presence guard
+static uint32_t g_lastPageTouchMs     = 0;           // Last button touch for 60s Page 0 auto-return
+static const uint32_t PAGE0_AUTO_RETURN_MS = 60000UL; // 60 seconds
 static const uint32_t CHECKIN_24H_INTERVAL_MS = 86400000UL; // 24 hours
 static const uint32_t CHECKIN_24H_WINDOW_MS   = 300000UL;   // 5 minutes
 
@@ -4835,6 +4837,7 @@ void promptControlMenu() {
         }
         delay(15);
     }
+    g_lastPageTouchMs = millis();
     renderLcdDashboard();
 }
 
@@ -5121,6 +5124,7 @@ void loop() {
     // Button A: Context-sensitive action per active page!
     if (M5StamPLC.BtnA().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        g_lastPageTouchMs = millis();
         if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         setLcdActivity("BTN [A]", TFT_WHITE);
         if (g_lcd_page == 0) {
@@ -5162,6 +5166,7 @@ void loop() {
     // Button B: Cleanly cycle pages across 6 screens (0=Coconut, 1..5=Details)
     if (M5StamPLC.BtnB().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        g_lastPageTouchMs = millis();
         if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         g_lcd_page = (g_lcd_page + 1) % 6;
         M5StamPLC.tone(1400, 40);
@@ -5178,6 +5183,7 @@ void loop() {
     // Button C: 1-Click Autarkie/Home Toggle (Page 0), Control Menu (Page 1), or Refresh (Pages 2..5)
     if (M5StamPLC.BtnC().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        g_lastPageTouchMs = millis();
         if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         if (g_lcd_page == 0) {
             bool enableAutarky = !g_autarkyMode;
@@ -5232,6 +5238,12 @@ void loop() {
     if (g_netResetUntilMs > 0 && millis() >= g_netResetUntilMs) {
         g_netResetUntilMs = 0;
         setNetRouter(true);
+    }
+
+    // Auto-return to Page 0 (Neon Coconut / Alpine Pine) after 60s of button inactivity
+    if (g_lcd_page != 0 && g_lastPageTouchMs > 0 && (millis() - g_lastPageTouchMs >= PAGE0_AUTO_RETURN_MS)) {
+        g_lcd_page = 0;
+        renderLcdDashboard();
     }
 
     // Update LCD Dashboard every 1000 ms
