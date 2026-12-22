@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.12</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.13</span>
           </div>
         </div>
       </div>
@@ -557,6 +557,50 @@
       </div>
     </section>
 
+    <!-- Voltage Thresholds & Protection Logic Reference -->
+    <section class="panel" id="thresholdsPanel" style="border-top-color:var(--accent-green); margin-top:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+        <h2 style="border:none; margin:0; padding:0;">⚙️ Schwellenwerte &amp; Schutzlogik (FW v2.7.3)</h2>
+        <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">380 Ah 12V Blei-Bank • Relais 1 &amp; 3</span>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; font-size:0.81rem; line-height:1.55;">
+        <div style="padding:12px 14px; border:1px solid var(--border); border-radius:var(--border-radius); background:rgba(0,0,0,0.18);">
+          <strong style="color:var(--accent-green); font-size:0.88rem; display:block; margin-bottom:8px;">🔋 Autarkie 2.0 — 12V Netz (R3 NC)</strong>
+          <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><strong>LIVE 24/7:</strong> <code>&gt;= 12.00 V</code> dauerhaft EIN (0 W Spule); Rückkehr ab <code>&gt;= 12.35 V</code> (5 Min.) oder <code>FLOAT</code></li>
+            <li><strong>ECO (5m/1h):</strong> <code>&lt; 12.00 V</code> (15 Min. Debounce) → tagsüber bei Sonne (<code>&gt;= 10 W</code> / Laden, 10 Min. Wolkenpuffer) EIN, nachts <strong>5 Min. EIN / 55 Min. AUS</strong> (bis 15 Min. bei Flash-Sync)</li>
+            <li><strong>FROST SLEEP:</strong> <code>&lt; 11.70 V</code> (15 Min. Debounce) → Relais 3 AUS bis Sonne auf <code>&gt;= 12.15 V</code> (5 Min.) lädt</li>
+            <li><strong>24h Auto-Checkin:</strong> Nach 24h AUS automatisch <strong>5 Min. EIN</strong> (Telegram-Abruf &amp; Flash-Sync)</li>
+          </ul>
+        </div>
+
+        <div style="padding:12px 14px; border:1px solid var(--border); border-radius:var(--border-radius); background:rgba(0,0,0,0.18);">
+          <strong style="color:var(--accent-yellow); font-size:0.88rem; display:block; margin-bottom:8px;">⚡ Inverter-Schutz — 230V (R1 NO)</strong>
+          <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><strong>Stufe 1 (Soft):</strong> <code>&lt; 11.80 V</code> dauerhaft <strong>15 Min.</strong> → Relais 1 AUS + Telegram-Alert <em>(ignoriert Werkzeug-/Wasserkocher-Spitzen)</em></li>
+            <li><strong>Stufe 2 (Not-Aus):</strong> <code>&lt; 11.10 V</code> dauerhaft <strong>5 Min.</strong> → Relais 1 AUS + Telegram-Alert</li>
+            <li><strong>Boot &amp; Autarkie:</strong> Nach Neustart immer AUS; Autarkie schaltet Relais 1 nie automatisch ein</li>
+            <li><em>Hinweis: Manueller Parallelschalter umgeht Relais 1</em></li>
+          </ul>
+        </div>
+
+        <div style="padding:12px 14px; border:1px solid var(--border); border-radius:var(--border-radius); background:rgba(0,0,0,0.18);">
+          <strong style="color:var(--accent-blue); font-size:0.88rem; display:block; margin-bottom:8px;">🛡️ Anwesenheit, Watchdog &amp; Victron</strong>
+          <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><strong>Anwesenheits-Schutz</strong> <em>(blockiert Eco/Sleep)</em>: Relais 1 EIN, Victron Load <code>&gt; 1.0 A</code>, oder StamPLC-Taste (<strong>6h Hold</strong>)</li>
+            <li><strong>Netz-Watchdog:</strong> 20 Min. ohne Internet (bei R3 EIN) → auto 4s Router-Reset (max. 1×/h); Remote-OFF gesperrt</li>
+            <li><strong>5G Speedtest:</strong> Alle <strong>6h</strong> automatisch (nur in <code>MANUAL</code> / <code>LIVE 24/7</code>)</li>
+            <li><strong>Victron 75|15 Load Output:</strong> <code>Always on</code> (ESP32 steuert alles)</li>
+          </ul>
+        </div>
+      </div>
+
+      <p style="margin:10px 0 0 0; font-size:0.76rem; color:var(--text-muted); border-top:1px dashed var(--border); padding-top:8px;">
+        📏 Blei-Akku Richtwerte (Ruhespannung, 380 Ah Bank): <code>12.70 V</code> ≈ 100% • <code>12.40 V</code> ≈ 75% • <code>12.20 V</code> ≈ 50% • <code>12.00 V</code> ≈ 35% • <code>11.70 V</code> ≈ 15% (Frostgrenze ca. -8°C). Unter starker 230V-Last (400–1500 W) sackt die Spannung vorübergehend um 0.4–1.0 V ab.
+      </p>
+    </section>
+
     <!-- Telegram Bot Commands Reference -->
     <section class="panel" id="telegramPanel" style="border-top-color:var(--accent-blue); margin-top:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
@@ -694,7 +738,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.12</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.13</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -706,6 +750,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=4.12"></script>
+  <script src="./app.js?v=4.13"></script>
 </body>
 </html>
