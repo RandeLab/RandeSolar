@@ -1,5 +1,8 @@
 # RandeSolar Offline Data Resilience & Edge Storage Protocol ☀️📦
 
+> [!NOTE]
+> **Update (FW `v2.7.x` — Dec 2026):** The live StamPLC firmware upgraded from the original 16-byte `/solar_buffer.bin` to the **20-byte `/solar_buffer_v2.bin`** (28'000 records ≈ 38.8 days, adding `temp_dallas1`, `temp_dallas2`, and bit-packed `autarky_tier` + `relay3_net` inside `flags` bits 3–6). In addition, the Wi-Fi AP + TRB500 5G modem now run on **12 V DC (~2.5–3.7 W)** via **Relay 3 NC** (Victron Load Output `Always on`) with **Autarkie 2.0**, and `.github/workflows/keepalive.yml` runs every **2 days**. See [AUTARKIE_AND_THRESHOLDS.md](./AUTARKIE_AND_THRESHOLDS.md) for current details.
+
 This document describes the local offline data persistence, power-loss resilience, and opportunistic cloud synchronization architecture implemented on the **ESP32-S3** for the off-grid **RandeLab** installation.
 
 ---
@@ -116,6 +119,6 @@ You can inspect the state of the offline buffer at any time:
 ## 6. Supabase Free Tier Inactivity Protection
 
 To ensure the Supabase PostgreSQL database project is never paused by Supabase during long off-grid winter breaks, a GitHub Actions runner is configured at [`.github/workflows/keepalive.yml`](../.github/workflows/keepalive.yml):
-- Runs automatically **every 4 days at 04:00 UTC**.
+- Runs automatically **every 2 days at 04:00 UTC**.
 - Pings the Supabase REST endpoint from GitHub's cloud servers.
 - Guarantees the project stays active indefinitely even if RandeLab is unpowered for months.

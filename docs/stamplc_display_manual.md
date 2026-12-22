@@ -12,14 +12,17 @@ The StamPLC front panel features three physical tactile buttons arranged horizon
 * **Btn [B]** (Center)
 * **Btn [C]** (Right)
 
-| Button Position | Page 0 (Coconut Emblem) | Page 1 (Solar & Battery) | Page 2 (Network & Sync) | Page 3 (Teltonika 5G) | Page 4 (Meteo Microclimate) | Page 5 (Temperature) |
+| Button Position | Page 0 (Coconut / Alpine Pine) | Page 1 (Solar & Battery) | Page 2 (Network & Sync) | Page 3 (Teltonika 5G) | Page 4 (Meteo Microclimate) | Page 5 (Temperature) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Btn [A] (Left)** | **Toggle 230V Inverter** (Relay 1 NO)<br>*(1800 Hz high chime ON / 900 Hz low OFF)* | **Toggle 230V Inverter** (Relay 1 NO)<br>*(Instant power switch)* | **Open Wi-Fi Menu**<br>*(Interactive AP selector)* | **Trigger Latency Ping**<br>*(Gateway & Cloudflare 1.1.1.1)* | **Force Weather Sync**<br>*(Fetch Open-Meteo & MeteoSwiss)* | **Re-Scan 1-Wire Bus**<br>*(2400 Hz chirp)* |
-| **Btn [B] (Center)** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Back to Coconut 🥥** |
-| **Btn [C] (Right)** | **Toggle 12V LED Strip** (Relay 2 NC)<br>*(2000 Hz ON / 1000 Hz OFF)* | **Force Refresh** | **Force Refresh** | **Force Refresh** | **Force Refresh** | **Force Refresh** |
+| **Btn [A] (Left)** | **Open Control Menu**<br>*(Autarkie, R3 Net, Reset, R1 Inv, R2 Strip)* | **Toggle 230V Inverter** (Relay 1 NO)<br>*(Instant power switch)* | **Open Wi-Fi Menu**<br>*(Interactive AP selector)* | **Trigger Latency Ping**<br>*(Gateway & Cloudflare 1.1.1.1)* | **Force Weather Sync**<br>*(Fetch Open-Meteo & MeteoSwiss)* | **Re-Scan 1-Wire Bus**<br>*(2400 Hz chirp)* |
+| **Btn [B] (Center)** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Next Page ➡️** | **Back to Page 0** |
+| **Btn [C] (Right)** | **1-Click Autarkie / Home Toggle**<br>*(OFF→Home+Inv ON / ON→Autarkie+Inv OFF)* | **Open Control Menu**<br>*(Same 6-item menu)* | **Force Refresh** | **Force Refresh** | **Force Refresh** | **Force Refresh** |
 
 > [!NOTE]
-> **Safety Undervoltage Guard**: If battery voltage drops below $11.50\,\text{V}$, Relay 1 automatically cuts off the 230V inverter to protect the 4x VOLTIC 95 Ah AGM bank, accompanied by a double low warning tone ($800\,\text{Hz}$).
+> **Safety & Auto-Return (`v2.7.10`)**:
+> - **Auto-return**: Pages `1–5` automatically return to **Page 0** after **60 s** of button inactivity; Control Menu auto-exits after **30 s**.
+> - **Relay 1 (Inverter) Undervoltage Debounce**: Cuts off only if `< 11.80 V` continuously for **15 min** (ignores power-tool surges) or `< 11.10 V` for **5 min** (emergency cutoff), with Telegram alerts.
+> - **Relay 1 24h Inactivity Auto-OFF & NVS Restore**: Turns OFF automatically after **24 h** without any StamPLC button click (`Option A` — browsing `[B]`/`[C]` never auto-starts R1). On reboot in Presence mode (`Autarkie OFF`, non-brownout), saved `inv_on` state is restored from NVS.
 
 > [!TIP]
 > **Flicker-free rendering**: All pages are drawn into a 240×135 off-screen `M5Canvas` sprite (~63 KB SRAM) and pushed to the panel in one transfer once per second. The screen is never blanked between frames. If the sprite allocation fails at boot, the firmware falls back to direct drawing (with the old 1 s flicker) and logs `[Display ⚠️]` on serial.
@@ -62,7 +65,8 @@ A completely number-free, retro-futuristic ambient screen designed for visual tr
       * **Pixel 7 (Bottom / $4.0^\circ\text{C}$)**: Deep Electric Blue (`#001EE1`)
   * The topmost active segment highlights with a white core, while segments above remain dimly ghosted.
 * **Yellow Straw ($45^\circ$)**: Solar harvest intake vector.
-* **Bottom Status Bar**: Shows `[A] INV: ON/OFF`, `[C] STRIP: ON/OFF`, and `[B] Next >`.
+* **Autarkie 2.0 Centerpiece Swap (`v2.7.7+`)**: When Autarkie 2.0 is **ON**, the Neon Coconut is replaced by a glowing **Neon Alpine Pine Tree** medallion (with **Sun** during solar bonus or **Crescent Moon + stars** at night, color-coded by tier: green `AUTARKIE`, yellow `ECO`, red `FROST SLP`, cyan `24H CHECKIN`). The right column shows a compact battery/house badge (`AUTO`/`MAN`) plus a live **`NET`** dot (Relay 3 cyan = ON, red = OFF).
+* **Bottom Status Bar**: Shows `[A] Menu`, `[B] Next >`, and `[C]AUTO:ON/OFF`. *(Relay 2 LED Strip is inside `[A] Menu`, `mini.html`, and `disco.html`.)*
 
 ---
 
@@ -170,8 +174,8 @@ Live readings from the DS18B20 probes on the 1-Wire bus, plus the StamPLC intern
 
 | Firmware var | JSON / DB column | Label | Status |
 | :--- | :--- | :--- | :--- |
-| `g_dallasTemp1` | `temp_dallas1` | Probe 1 / Keller | ✅ Installed |
-| `g_dallasTemp2` | `temp_dallas2` | Probe 2 / Raum | ⏳ Prepared, not soldered yet |
+| `g_dallasTemp1` | `temp_dallas1` | Probe 1 / **Stübli** | ✅ Installed |
+| `g_dallasTemp2` | `temp_dallas2` | Probe 2 / **Keller** | ⏳ Prepared (longer cable needed) |
 | `g_plcInternalTemp` | `temp_plc` | StamPLC Board | ✅ Built-in |
 
 > [!NOTE]
@@ -192,7 +196,7 @@ Live readings from the DS18B20 probes on the 1-Wire bus, plus the StamPLC intern
 | Web dashboard | live + history | Mikroklima cards and the Wetter & Mikroklima chart (Probe 1 lime green, Probe 2 pink) |
 
 > [!IMPORTANT]
-> Supabase columns `temp_dallas1`, `temp_dallas2`, `temp_plc` (type `REAL`) were added on 2026-11-13. Rows before that have `null` for these fields. Offline-buffered LittleFS records do **not** carry temperatures yet (only power/battery fields).
+> Supabase columns `temp_dallas1`, `temp_dallas2`, `temp_plc` (`REAL`) were added on 2026-11-13, and `autarky_tier` (`smallint`) + `relay3_net` (`boolean`) on 2026-12-22. Since `v2.5`/`v2.7.2`, the 20-byte LittleFS v2 buffer (`/solar_buffer_v2.bin`) **does** record both Dallas probes and bit-packed `autarky_tier`/`relay3_net` while offline!
 
 ---
 

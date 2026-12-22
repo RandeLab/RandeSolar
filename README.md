@@ -13,15 +13,15 @@ Two ESP32-S3 devices run the pipeline autonomously 24/7. The **M5Stack StamPLC**
 1. **BLE Decryption**: Hardware-accelerated AES-128-CTR decryption of Victron MPPT 75|15 Instant Readout beacons (`0x02E1`).
 2. **HiveMQ MQTT**: Streams live telemetry every 5s over WebSocket/MQTT (`broker.hivemq.com`, topic `randelab/solar/telemetry`).
 3. **Supabase Cloud Database**: The StamPLC posts one row every **2 minutes** to the PostgreSQL table `solar_telemetry` over HTTPS (power, battery, network, weather, temperatures).
-4. **35'000-Record LittleFS Flash Buffer**: Up to **48.6 days of offline resilience** during cell/internet outages, auto-draining back to Supabase on reconnection. CSV export at `/api/buffer/csv`.
-5. **Teltonika TRB500 5G Gateway Telemetry**: LAN integration via `ubus` JSON-RPC (`192.168.2.1`): RSRP, SINR, RSRQ, band aggregation, native Ookla speedtests on demand. *(The 6-hourly scheduled speedtest is currently paused during development.)*
+4. **28'000-Record LittleFS v2 Flash Buffer**: Up to **38.8 days of offline resilience** in compact 20-byte records (`/solar_buffer_v2.bin`, including Dallas temps plus bit-packed `autarky_tier` & `relay3_net`), auto-draining back to Supabase on reconnection. CSV export at `/api/buffer/csv`.
+5. **Teltonika TRB500 5G Gateway Telemetry**: LAN integration via `ubus` JSON-RPC (`192.168.2.1`): RSRP, SINR, RSRQ, band aggregation, native Ookla speedtests every **6 hours** (only in `MANUAL` / `LIVE_24_7`, no boot test) or on demand.
 6. **MeteoSwiss Microclimate**: Open-Meteo API with the MeteoSwiss ICON-CH model for `47.7701° N, 8.5738° E, 857 m` (tilted irradiance for a 35° south-facing panel, clouds, rain, pressure), polled every 2 min.
-7. **Dallas DS18B20 1-Wire Temperatures**: Probe 1 (Keller) on StamPLC Port A / GPIO 1 with 4.7 kΩ pull-up; Probe 2 (Raum) prepared. Shown on the LCD (Page 0 VU bar + Page 5), in MQTT, Supabase (`temp_dallas1`, `temp_dallas2`, `temp_plc`) and the web Mikroklima chart.
-8. **StamPLC Display & Relays**: 240×135 IPS with 6 flicker-free (double-buffered) pages and 3 buttons. Relay 1 = 230V inverter (auto cut-off below 11.50 V), Relay 2 NC = 12V LED strip. See the [display manual](./docs/stamplc_display_manual.md).
-9. **Standalone Telegram Bot (`@RandeSolarBot`)**: `/status`, `/weather`, `/mood`, `/speed`, `/ping`, plus a 20:00 evening report.
+7. **Dallas DS18B20 1-Wire Temperatures**: Probe 1 (`Stübli`) on StamPLC Port A / GPIO 1 with 4.7 kΩ pull-up; Probe 2 (`Keller`) prepared. Shown on the LCD (Page 0 VU bar + Page 5), in MQTT, LittleFS v2, Supabase (`temp_dallas1`, `temp_dallas2`, `temp_plc`) and the web Mikroklima chart.
+8. **StamPLC Display & Relays (`v2.7.10`)**: 240×135 IPS with 6 flicker-free pages (60 s auto-return to Page 0). Page 0 swaps between **Neon Coconut** (Home) and **Neon Alpine Pine** (Autarkie 2.0) with `[A] Menu` and 1-click `[C]AUTO` toggle. **Relay 1 (NO)** = 230 V inverter (debounced `15m < 11.80 V` / `5m < 11.10 V`, 24 h inactivity auto-OFF, NVS boot-restore in Presence mode); **Relay 2 (NC)** = 12 V LED strip; **Relay 3 (NC)** = 12 V Wi-Fi + TRB500 5G PoE (~2.5–3.7 W, Autarkie 2.0 + 24 h auto-checkin, remote OFF blocked). See [display manual](./docs/stamplc_display_manual.md) and [Autarkie & Thresholds](./AUTARKIE_AND_THRESHOLDS.md).
+9. **Standalone Telegram Bot (`@RandeSolarBot`)**: `/status`, `/autarky` (`on`/`off`), `/net` (`reset`/`on`), `/inverter` (`on`/`off`/`toggle`), `/weather`, `/mood`, `/speed`, `/ping`, `/help`, plus a 20:00 evening report.
 10. **Onboard Web Server & OTA**: Kraftwerk Studio on port 80, wireless updates via `ArduinoOTA` and the Web UI at `/update`.
-11. **GitHub Pages Dashboard**: **[https://randelab.github.io/RandeSolar/](https://randelab.github.io/RandeSolar/)**, including speedtest averages (last 24 h and all-time) from Supabase history.
-12. **Dual-Tier Power (24/7 Autarky)**: The controller runs from the 12V battery bank (<0.5W), so BLE tracking and flash logging continue while the 6000W inverter and routers are off.
+11. **GitHub Pages Dashboard**: **[https://randelab.github.io/RandeSolar/](https://randelab.github.io/RandeSolar/)** (`v4.14`, including Autarkie 2.0 controls, Plot 5 status timeline, thresholds & Telegram reference panels) and live interactive **[Mini Display](https://randelab.github.io/RandeSolar/mini.html)** (`v2.5`).
+12. **Dual-Tier 12 V Power (Autarkie 2.0)**: Both StamPLC (<0.5 W) and 12 V Wi-Fi/5G PoE (~2.5–3.7 W via Relay 3 NC) run off 12 V DC, keeping the 6000 W inverter completely OFF when unattended.
 
 ---
 
@@ -44,6 +44,14 @@ Das Gesamtsystem ist in zwei modulare Spezialdokumentationen aufgeteilt:
 4. 🗺️ **HF-Radar & Grenznetz-Topographie (OSM):**  
    👉 [**`docs/maps/README.md`**](./docs/maps/README.md)  
    *Interaktive OpenStreetMap-Vektorkarte (randen_rf_map.svg) mit eingemessenen Schweizer und deutschen Grenzmasten, 384 GPS-Grenzpunkten der Swisstopo-Landesgrenze, Peilungen und interaktiven Hover-Tooltips.*
+
+5. 🔋 **Autarkie 2.0 & Schutzschwellen-Referenz:**  
+   👉 [**`AUTARKIE_AND_THRESHOLDS.md`**](./AUTARKIE_AND_THRESHOLDS.md)  
+   *Komplette Tabelle aller Spannungs- und Timer-Schwellen, Zustandsautomat, Inverter-Debounce (`15m/5m`), 24h-Checkin, Remote-OFF-Sperre, Blei-Frostschutz-Analyse & LittleFS/Supabase-Schema.*
+
+6. 🧑‍🚀 **Gast-Ankunft & Bedien-Szenarien (UX Thought Experiment):**  
+   👉 [**`GUEST_ARRIVAL_SCENARIOS.md`**](./GUEST_ARRIVAL_SCENARIOS.md)  
+   *Druckbare 30-Sekunden-Wandkarte + 3 Szenarien (Nora, Lukas, Bubu) und Querdokument-Audit für das aktuelle System (`v2.7.10`).*
 
 ---
 
