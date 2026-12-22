@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.8-p0-menu";
+static const char* FW_VERSION = "2.7.9-boot-restore";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -149,6 +149,21 @@ bool loadAutarkyPref() {
     return val;
 }
 
+void saveInverterPref(bool on) {
+    g_prefs.begin("randesolar", false);
+    if (g_prefs.getBool("inv_on", false) != on) {
+        g_prefs.putBool("inv_on", on);
+    }
+    g_prefs.end();
+}
+
+bool loadInverterPref() {
+    g_prefs.begin("randesolar", true);
+    bool val = g_prefs.getBool("inv_on", false);
+    g_prefs.end();
+    return val;
+}
+
 void saveLastWifiPref(const char* ssid, const char* pass) {
     g_prefs.begin("randesolar", false);
     g_prefs.putString("wifi_ssid", ssid);
@@ -231,6 +246,7 @@ void setPlcRelay(uint8_t relayIdx, bool state) {
     if (relayIdx == 0) {
         g_relay1_inverter = state;
         g_lastInverterActivityMs = state ? millis() : 0;
+        saveInverterPref(state);
         M5StamPLC.writePlcRelay(0, state);
         Serial.printf("[StamPLC ⚡] Relay 1 (Inverter) -> %s\n", state ? "ON" : "OFF");
         setLcdActivity(state ? "INV: ON" : "INV: OFF", state ? TFT_GREEN : TFT_RED);
@@ -4907,9 +4923,12 @@ void setup() {
     Serial.begin(115200);
     delay(500);
 
-    // Load persisted Autarky mode preference from NVS (default: false)
+    // Load persisted Autarky & Inverter preferences from NVS
     g_autarkyMode = loadAutarkyPref();
-    Serial.printf("[Autarky 💾] Loaded persisted mode from NVS: %s\n", g_autarkyMode ? "ON" : "OFF");
+    bool savedInv = loadInverterPref();
+    bool restoreInv = (!g_autarkyMode && savedInv && esp_reset_reason() != ESP_RST_BROWNOUT);
+    Serial.printf("[Autarky 💾] Loaded persisted mode from NVS: %s | inv_on=%s (restore=%s)\n",
+                  g_autarkyMode ? "ON" : "OFF", savedInv ? "ON" : "OFF", restoreInv ? "YES" : "NO");
 
     // Initialize M5StamPLC hardware (LCD, Relays, Inputs, Buttons, Buzzer)
     M5StamPLC.begin();
@@ -4925,8 +4944,16 @@ void setup() {
         Serial.println("[Display ⚠️] M5Canvas allocation failed - falling back to direct rendering");
     }
 
-    // Initial safe relay states (Inverter OFF, Relay 2 NC & Relay 3 NC closed/ON)
-    M5StamPLC.writePlcRelay(0, false);
+    // Initial relay states: restore Inverter ON only in Presence mode if saved & not brownout
+    if (restoreInv) {
+        g_relay1_inverter = true;
+        g_lastInverterActivityMs = millis();
+        M5StamPLC.writePlcRelay(0, true);
+        Serial.println("[Boot ⚡] Restored Presence Mode -> Relay 1 (Inverter) ON from NVS!");
+    } else {
+        g_relay1_inverter = false;
+        M5StamPLC.writePlcRelay(0, false);
+    }
     M5StamPLC.writePlcRelay(1, false);
     M5StamPLC.writePlcRelay(2, false);
 
@@ -5037,7 +5064,7 @@ void setup() {
         char bootMsg[540];
         snprintf(bootMsg, sizeof(bootMsg),
             "🚀 *RandeSolar ESP32-S3 online (OTA)!* 🔌\n"
-            "FW: `%s` | Reset: `%s` | Autarkie: *%s*\n"
+            "FW: `%s` | Reset: `%s` | Autarkie: *%s* | Inverter: *%s*\n"
             "Verbunden mit Wi-Fi *%s* (IP: `%s`).\n"
             "🌡️ Chip: *%.1f °C* (%u KB RAM frei)\n"
             "🌐 5G Speed: ⬇️ *%.2f Mbit/s* | ⬆️ *%.2f Mbit/s*\n"
@@ -5047,6 +5074,7 @@ void setup() {
             FW_VERSION,
             getResetReasonStr(esp_reset_reason()),
             g_autarkyMode ? "AN" : "AUS",
+            g_relay1_inverter ? "AN" : "AUS",
             WiFi.SSID().c_str(),
             WiFi.localIP().toString().c_str(),
             temperatureRead(),
