@@ -785,7 +785,90 @@ function updateHardwareControlsUI() {
       subC.textContent = "[C] CLOUD REFRESH";
     }
   }
+
+  updateTerminalStatusBlocks();
 }
+
+function updateTerminalStatusBlocks() {
+  const v = Number(g_data.battery_voltage || 0);
+  const w = Math.round(Number(g_data.solar_power || 0));
+
+  const termVin = document.getElementById('termVin');
+  const termVinVal = document.getElementById('termVinVal');
+  if (termVin && termVinVal) {
+    termVinVal.textContent = w > 0 ? `${v.toFixed(2)}V • ${w}W` : `${v.toFixed(2)}V`;
+    const cls = v >= 12.6 ? 'term-on' : (v >= 11.8 ? 'term-on-amber' : 'term-danger');
+    termVin.className = `terminal-block ${cls}`;
+  }
+
+  const termR1 = document.getElementById('termR1');
+  const termR1Val = document.getElementById('termR1Val');
+  if (termR1 && termR1Val) {
+    termR1Val.textContent = g_relay1_inverter ? '● ON (230V)' : '○ OFF';
+    termR1.className = `terminal-block terminal-btn ${g_relay1_inverter ? 'term-on' : 'term-off'}`;
+  }
+
+  const termR2 = document.getElementById('termR2');
+  const termR2Val = document.getElementById('termR2Val');
+  if (termR2 && termR2Val) {
+    termR2Val.textContent = g_led_strip_on ? '● ON' : '○ OFF';
+    termR2.className = `terminal-block terminal-btn ${g_led_strip_on ? 'term-on-amber' : 'term-off'}`;
+  }
+
+  const termR3 = document.getElementById('termR3');
+  const termR3Val = document.getElementById('termR3Val');
+  if (termR3 && termR3Val) {
+    if (g_relay3_net_on) {
+      const loadA = Number(g_data.external_load || 0);
+      termR3Val.textContent = loadA > 0.01 ? `● ON • ${(loadA * v).toFixed(1)}W` : '● ON';
+      termR3.className = 'terminal-block terminal-btn term-on-cyan';
+    } else {
+      termR3Val.textContent = '○ OFF (SLEEP)';
+      termR3.className = 'terminal-block terminal-btn term-danger';
+    }
+  }
+}
+
+window.toggleTerminalRelay = function(relayNum) {
+  if (relayNum === 1) {
+    const next = !g_relay1_inverter;
+    sendHardwareCmd(
+      { action: 'inverter', state: next },
+      `inverter=${next ? 1 : 0}`,
+      `Inverter (R1) ${next ? 'ON' : 'OFF'}`
+    );
+    g_relay1_inverter = next;
+    playTone(next ? 1800 : 900, next ? 60 : 80);
+    setLcdActivity(next ? 'INV: ON' : 'INV: OFF', next ? TFT_GREEN : TFT_RED);
+  } else if (relayNum === 2) {
+    const next = !g_led_strip_on;
+    sendHardwareCmd(
+      { action: 'strip', state: next },
+      `strip=${next ? 'on' : 'off'}`,
+      `LED Strip (R2) ${next ? 'ON' : 'OFF'}`
+    );
+    g_led_strip_on = next;
+    playTone(next ? 2000 : 1000, next ? 60 : 80);
+    setLcdActivity(next ? 'STRIP: ON' : 'STRIP: OFF', next ? TFT_YELLOW : TFT_DARKGREY);
+  } else if (relayNum === 3) {
+    const next = !g_relay3_net_on;
+    if (!next) {
+      const ok = confirm(
+        'WARNUNG: 12V Wi-Fi & 5G Router (Relais 3 NC) wirklich ausschalten?\nOhne aktiven Autarkie-Takt ist der ESP32 danach remote nicht mehr erreichbar!'
+      );
+      if (!ok) return;
+    }
+    sendHardwareCmd(
+      { action: 'net', state: next },
+      `net=${next ? 'on' : 'off'}`,
+      `12V Net (R3) ${next ? 'ON' : 'OFF'}`
+    );
+    g_relay3_net_on = next;
+    playTone(next ? 2000 : 700, 80);
+    setLcdActivity(next ? 'NET: ON' : 'NET: OFF', next ? TFT_CYAN : TFT_RED);
+  }
+  renderLcdDashboard();
+};
 
 // ==================== BUTTON ACTIONS (A, B, C) ====================
 function handleButtonA() {

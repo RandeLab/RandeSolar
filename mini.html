@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@700;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./web/mini.css?v=2.0">
+  <link rel="stylesheet" href="./web/mini.css?v=2.1">
   <script src="https://unpkg.com/mqtt@5.3.5/dist/mqtt.min.js"></script>
 </head>
 <body>
@@ -40,36 +40,40 @@
   <!-- M5Stack StamPLC DIN-Rail Enclosure -->
   <main class="stamplc-enclosure">
 
-    <!-- Top DIN Terminal Screw Blocks -->
+    <!-- Top Live DIN Terminal Status & Relay Toggle Blocks -->
     <div class="din-terminals-top">
-      <div class="terminal-block">
-        <div class="terminal-title">VIN 9–36V DC</div>
+      <div id="termVin" class="terminal-block term-on" title="12V Akkubank Spannung & Solarleistung">
+        <div class="terminal-title">VIN • AKKU</div>
+        <div id="termVinVal" class="terminal-status">--.-V</div>
         <div class="terminal-screws">
           <div class="screw-dot" title="GND"></div>
           <div class="screw-dot" title="+12V Akkubank"></div>
         </div>
       </div>
-      <div class="terminal-block">
-        <div class="terminal-title">RELAY 1 (INV)</div>
+      <button type="button" id="termR1" class="terminal-block terminal-btn term-off" onclick="toggleTerminalRelay(1)" title="Klicken: 230V Inverter (Relais 1 NO) umschalten">
+        <div class="terminal-title">R1 • INV (NO)</div>
+        <div id="termR1Val" class="terminal-status">○ OFF</div>
         <div class="terminal-screws">
           <div class="screw-dot" title="COM"></div>
           <div class="screw-dot" title="NO (Inverter Remote)"></div>
         </div>
-      </div>
-      <div class="terminal-block">
-        <div class="terminal-title">RELAY 2 (AUX)</div>
+      </button>
+      <button type="button" id="termR2" class="terminal-block terminal-btn term-on-amber" onclick="toggleTerminalRelay(2)" title="Klicken: 12V LED Strip (Relais 2 NC) umschalten">
+        <div class="terminal-title">R2 • LED (NC)</div>
+        <div id="termR2Val" class="terminal-status">● ON</div>
         <div class="terminal-screws">
           <div class="screw-dot" title="COM"></div>
           <div class="screw-dot" title="NC (12V LED Strip)"></div>
         </div>
-      </div>
-      <div class="terminal-block">
-        <div class="terminal-title">PORT A (GROVE)</div>
+      </button>
+      <button type="button" id="termR3" class="terminal-block terminal-btn term-on-cyan" onclick="toggleTerminalRelay(3)" title="Klicken: 12V Wi-Fi & 5G PoE Router (Relais 3 NC) umschalten">
+        <div class="terminal-title">R3 • NET (NC)</div>
+        <div id="termR3Val" class="terminal-status">● ON</div>
         <div class="terminal-screws">
-          <div class="screw-dot" title="GPIO 1 (1-Wire)"></div>
-          <div class="screw-dot" title="GPIO 2 / 5V / GND"></div>
+          <div class="screw-dot" title="COM"></div>
+          <div class="screw-dot" title="NC (12V Wi-Fi + 5G PoE)"></div>
         </div>
-      </div>
+      </button>
     </div>
 
     <!-- Silkscreen Branding -->
@@ -151,6 +155,6 @@
     Tastatur: <kbd>A</kbd> Inverter / Hoch • <kbd>B</kbd> / <kbd>Leertaste</kbd> Weiter / OK • <kbd>C</kbd> Strip / Menü / Runter • <kbd>M</kbd> Menü • <kbd>Esc</kbd> Zurück • <kbd>0</kbd>–<kbd>5</kbd> Seite
   </div>
 
-  <script src="./web/mini.js?v=2.0"></script>
+  <script src="./web/mini.js?v=2.1"></script>
 </body>
 </html>
