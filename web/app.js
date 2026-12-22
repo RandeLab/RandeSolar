@@ -3,6 +3,7 @@ let solarChartInstance = null;
 let chargeChartInstance = null;
 let netChartInstance = null;
 let weatherChartInstance = null;
+let autarkyChartInstance = null;
 let lastChartAppendTime = 0;
 const CHART_THROTTLE_MS = 4000; // Update charts every 4-5 seconds for calm reading
 let currentLimit = 240; // Default 1 hour of history
@@ -474,6 +475,15 @@ window.setTheme = function(theme) {
     weatherChartInstance.options.scales.yTemp.ticks.color = '#FF7A00';
     weatherChartInstance.options.scales.yTemp.title.color = '#FF7A00';
     weatherChartInstance.update();
+  }
+
+  // Update Autarkie 2.0 Status Timeline Chart colors
+  if (autarkyChartInstance) {
+    autarkyChartInstance.options.scales.x.grid.color = pal.grid;
+    autarkyChartInstance.options.scales.x.ticks.color = pal.text;
+    autarkyChartInstance.options.scales.yMode.grid.color = pal.grid;
+    autarkyChartInstance.options.plugins.legend.labels.color = pal.text;
+    autarkyChartInstance.update();
   }
 };
 
@@ -995,6 +1005,118 @@ function initChart() {
       }
     });
   }
+
+  // Plot 5: Autarkie 2.0 Status & 12V Router (R3) Timeline
+  const autarkyCanvas = document.getElementById('autarkyChart');
+  if (autarkyCanvas) {
+    const ctxAutarky = autarkyCanvas.getContext('2d');
+    const tierNames = { 0: 'FROST SLEEP', 1: 'ECO (5m/1h)', 2: 'LIVE 24/7', 3: 'MANUAL 24/7' };
+    autarkyChartInstance = new Chart(ctxAutarky, {
+      type: 'line',
+      data: {
+        datasets: [
+          {
+            label: 'Autarkie Modus',
+            data: [],
+            yAxisID: 'yMode',
+            borderColor: '#00E676',
+            backgroundColor: 'rgba(0, 230, 118, 0.14)',
+            borderWidth: 2.5,
+            stepped: 'before',
+            fill: true,
+            pointRadius: 2,
+            pointHoverRadius: 5,
+            spanGaps: false,
+          },
+          {
+            label: '12V Router (R3)',
+            data: [],
+            yAxisID: 'yRelay',
+            borderColor: '#00F5FF',
+            backgroundColor: 'rgba(0, 245, 255, 0.10)',
+            borderDash: [4, 3],
+            borderWidth: 2,
+            stepped: 'before',
+            fill: false,
+            pointRadius: 1.5,
+            pointHoverRadius: 4,
+            spanGaps: false,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        interaction: { mode: 'nearest', axis: 'x', intersect: false },
+        plugins: {
+          legend: {
+            labels: {
+              color: pal.text,
+              font: { family: 'JetBrains Mono', size: 11, weight: '700' },
+              boxWidth: 12,
+              usePointStyle: true,
+            }
+          },
+          tooltip: {
+            ...createTooltipConfig('rgba(0, 230, 118, 0.4)'),
+            callbacks: {
+              title: (items) => {
+                if (!items.length) return '';
+                const d = new Date(items[0].parsed.x);
+                return formatTime24h(d, true);
+              },
+              label: (ctx) => {
+                const v = ctx.parsed.y;
+                if (v === null || v === undefined) return `${ctx.dataset.label}: --`;
+                if (ctx.datasetIndex === 0) return `Modus: ${tierNames[Math.round(v)] || v}`;
+                return `12V Router (R3): ${v >= 0.5 ? 'ON' : 'OFF'}`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: createXScaleConfig(pal),
+          yMode: {
+            type: 'linear',
+            position: 'left',
+            min: -0.2,
+            max: 3.3,
+            grid: { color: pal.grid },
+            ticks: {
+              stepSize: 1,
+              color: '#00E676',
+              font: { family: 'JetBrains Mono', size: 10 },
+              callback: (v) => ({ 0: 'OFF (Frost)', 1: 'ECO (5m/1h)', 2: 'LIVE 24/7', 3: 'MANUAL 24/7' }[v] || '')
+            }
+          },
+          yRelay: {
+            type: 'linear',
+            position: 'right',
+            min: -0.1,
+            max: 1.25,
+            grid: { drawOnChartArea: false },
+            ticks: {
+              stepSize: 1,
+              color: '#00F5FF',
+              font: { family: 'JetBrains Mono', size: 10 },
+              callback: (v) => ({ 0: 'R3 OFF', 1: 'R3 ON' }[v] || '')
+            }
+          }
+        }
+      }
+    });
+  }
+}
+
+function mapAutarkyTierPlot(tier) {
+  if (tier === null || tier === undefined) return null;
+  const t = Number(tier);
+  if (t === 0) return 3; // MANUAL 24/7
+  if (t === 1) return 2; // LIVE 24/7
+  if (t === 2) return 1; // ECO (5m/1h / Solar)
+  if (t === 3) return 0; // FROST SLEEP
+  return null;
 }
 
 // State-Aware Battery SoC Estimation (Lead-Acid / AGM with Victron 3-stage charging compensation)
@@ -1395,6 +1517,21 @@ function appendChartPoint(item, force = false) {
       while (ds.data.length > 0 && ds.data[0].x < sinceTime) ds.data.shift();
     });
     weatherChartInstance.update('none');
+  }
+
+  // 5. Autarkie 2.0 Status & 12V Router (R3) Timeline
+  if (autarkyChartInstance && (item.autarky_tier !== undefined || item.relay3_net !== undefined)) {
+    autarkyChartInstance.data.datasets[0].data.push({ x: ptTime, y: mapAutarkyTierPlot(item.autarky_tier) });
+    autarkyChartInstance.data.datasets[1].data.push({
+      x: ptTime,
+      y: (item.relay3_net === null || item.relay3_net === undefined) ? null : (item.relay3_net ? 1 : 0)
+    });
+    autarkyChartInstance.options.scales.x.min = sinceTime;
+    autarkyChartInstance.options.scales.x.max = now;
+    autarkyChartInstance.data.datasets.forEach(ds => {
+      while (ds.data.length > 0 && ds.data[0].x < sinceTime) ds.data.shift();
+    });
+    autarkyChartInstance.update('none');
   }
 }
 
@@ -1824,6 +1961,7 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
     setChartBounds(chargeChartInstance);
     setChartBounds(netChartInstance);
     setChartBounds(weatherChartInstance);
+    setChartBounds(autarkyChartInstance);
 
     if (solarChartInstance) {
       solarChartInstance.data.datasets[0].data = [];
@@ -1851,6 +1989,11 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
       weatherChartInstance.data.datasets[3].data = [];
       if (weatherChartInstance.data.datasets[4]) weatherChartInstance.data.datasets[4].data = [];
       if (weatherChartInstance.data.datasets[5]) weatherChartInstance.data.datasets[5].data = [];
+    }
+
+    if (autarkyChartInstance) {
+      autarkyChartInstance.data.datasets[0].data = [];
+      autarkyChartInstance.data.datasets[1].data = [];
     }
 
     // Downsample chart data points if dataset is dense (e.g. 1 week / 1 month), keeps 60fps rendering
@@ -1916,6 +2059,14 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
         if (weatherChartInstance.data.datasets[4]) weatherChartInstance.data.datasets[4].data.push({ x: ptTime, y: p1 });
         if (weatherChartInstance.data.datasets[5]) weatherChartInstance.data.datasets[5].data.push({ x: ptTime, y: p2 });
       }
+
+      if (autarkyChartInstance) {
+        autarkyChartInstance.data.datasets[0].data.push({ x: ptTime, y: mapAutarkyTierPlot(item.autarky_tier) });
+        autarkyChartInstance.data.datasets[1].data.push({
+          x: ptTime,
+          y: (item.relay3_net === null || item.relay3_net === undefined) ? null : (item.relay3_net ? 1 : 0)
+        });
+      }
     });
 
     lastRecordedSpeedDown = lastSeenDown;
@@ -1925,6 +2076,7 @@ async function loadSupabaseHistory(limit = 240, hours = 1) {
     if (chargeChartInstance) chargeChartInstance.update('none');
     if (netChartInstance) netChartInstance.update('none');
     if (weatherChartInstance) weatherChartInstance.update('none');
+    if (autarkyChartInstance) autarkyChartInstance.update('none');
 
     // Always populate dashboard cards with the latest record from Supabase
     const latest = rows[rows.length - 1];

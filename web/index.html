@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.11</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.12</span>
           </div>
         </div>
       </div>
@@ -323,6 +323,17 @@
         </div>
         <div class="chart-canvas-wrap">
           <canvas id="weatherChart"></canvas>
+        </div>
+      </section>
+
+      <!-- Plot 5: Autarkie 2.0 Status & 12V Router (R3) History -->
+      <section class="panel panel-chart" style="border-top-color: var(--accent-green);">
+        <div class="chart-header-row">
+          <h2 id="lblChartTitle5">🔋 Autarkie 2.0 Status &amp; 12V-Netz (R3) Verlauf</h2>
+          <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">Manual 24/7 • Live 24/7 • Eco (5m/1h) • Frost Sleep</span>
+        </div>
+        <div class="chart-canvas-wrap" style="height: 210px;">
+          <canvas id="autarkyChart"></canvas>
         </div>
       </section>
     </div>
@@ -683,7 +694,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.11</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.12</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -695,6 +706,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=4.11"></script>
+  <script src="./app.js?v=4.12"></script>
 </body>
 </html>

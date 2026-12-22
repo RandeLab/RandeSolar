@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.1-safety";
+static const char* FW_VERSION = "2.7.2-autarky-log";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -366,7 +366,7 @@ struct __attribute__((packed)) OfflineSolarRecord {
     int16_t  battery_current;// A * 10 (e.g. 25 = 2.5A)
     uint32_t yield_today_wh; // Wh today
     uint8_t  charge_state;   // 0=Off, 3=Bulk, 4=Abs, 5=Float
-    uint8_t  flags;          // Bit 0: NTP valid, Bit 1: temp_dallas1 valid, Bit 2: temp_dallas2 valid
+    uint8_t  flags;          // Bit 0: NTP valid, Bit 1: temp_dallas1 valid, Bit 2: temp_dallas2 valid, Bits 3-4: autarky_tier (0..3), Bit 5: relay3_net, Bit 6: autarky meta valid
     int16_t  temp_dallas1;   // Celsius * 10 (e.g. 86 = 8.6 C), -9990 = invalid
     int16_t  temp_dallas2;   // Celsius * 10, -9990 = invalid
 };
@@ -456,6 +456,11 @@ void storeOfflineRecord(const SolarData& d) {
         rec.temp_dallas2 = -9990;
     }
 
+    // Store Autarkie 2.0 tier & Relay 3 state inside free flags bits (same 20-byte struct)
+    rec.flags |= 0x40; // Bit 6: autarky_tier & relay3_net metadata valid
+    rec.flags |= ((g_autarkyTier & 0x03) << 3);
+    if (g_relay3_net_on) rec.flags |= 0x20;
+
     // Append to file
     File f = LittleFS.open(OFFLINE_BUFFER_PATH, "a");
     if (f) {
@@ -508,9 +513,9 @@ void drainOfflineRecordsToCloud() {
 
         if (count > 0) {
             String jsonArray = "[";
-            jsonArray.reserve(count * 260);
+            jsonArray.reserve(count * 300);
             for (size_t i = 0; i < count; i++) {
-                char item[320];
+                char item[380];
                 float v = batch[i].battery_voltage / 100.0f;
                 float a = batch[i].battery_current / 10.0f;
 
@@ -520,6 +525,15 @@ void drainOfflineRecordsToCloud() {
 
                 if (batch[i].flags & 4) snprintf(t2Str, sizeof(t2Str), "%.1f", batch[i].temp_dallas2 / 10.0f);
                 else strncpy(t2Str, "null", sizeof(t2Str));
+
+                char tierStr[8], r3Str[8];
+                if (batch[i].flags & 0x40) {
+                    snprintf(tierStr, sizeof(tierStr), "%u", (unsigned int)((batch[i].flags >> 3) & 0x03));
+                    strncpy(r3Str, (batch[i].flags & 0x20) ? "true" : "false", sizeof(r3Str));
+                } else {
+                    strncpy(tierStr, "null", sizeof(tierStr));
+                    strncpy(r3Str, "null", sizeof(r3Str));
+                }
                 
                 time_t recTime;
                 if (batch[i].flags & 1) {
@@ -536,10 +550,10 @@ void drainOfflineRecordsToCloud() {
                 snprintf(item, sizeof(item),
                     "{\"created_at\":\"%s\",\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
                     "\"yield_today_wh\":%lu,\"charge_state\":%u,\"state_str\":\"%s\","
-                    "\"temp_dallas1\":%s,\"temp_dallas2\":%s}",
+                    "\"temp_dallas1\":%s,\"temp_dallas2\":%s,\"autarky_tier\":%s,\"relay3_net\":%s}",
                     timeIso, batch[i].solar_power, v, a,
                     (unsigned long)batch[i].yield_today_wh, batch[i].charge_state, getChargeStateName(batch[i].charge_state),
-                    t1Str, t2Str
+                    t1Str, t2Str, tierStr, r3Str
                 );
 
                 jsonArray += item;
@@ -3689,7 +3703,7 @@ void logToSupabase(const SolarData& d) {
 
         float plcTemp = (g_plcInternalTemp > -50.0f) ? g_plcInternalTemp : temperatureRead();
 
-        char json[900];
+        char json[980];
         if (g_wxHasData) {
             snprintf(json, sizeof(json),
                 "{\"solar_power\":%u,\"battery_voltage\":%.2f,\"battery_current\":%.2f,"
@@ -3698,7 +3712,8 @@ void logToSupabase(const SolarData& d) {
                 "\"net_mbps\":%.2f,\"net_up_mbps\":%.2f,\"net_ping_ms\":%u,\"gw_ping_ms\":%u,\"chip_temp\":%.1f,"
                 "\"wx_temp\":%.1f,\"wx_solar_wm2\":%.1f,\"wx_cloud_pct\":%d,\"wx_rain_mm\":%.2f,"
                 "\"wx_wind_kmh\":%.1f,\"wx_humidity\":%d,\"wx_pressure\":%.1f,"
-                "\"temp_dallas1\":%s,\"temp_dallas2\":%s,\"temp_plc\":%.1f}",
+                "\"temp_dallas1\":%s,\"temp_dallas2\":%s,\"temp_plc\":%.1f,"
+                "\"autarky_tier\":%u,\"relay3_net\":%s}",
                 d.solar_power,
                 d.battery_voltage,
                 d.battery_current,
@@ -3723,7 +3738,9 @@ void logToSupabase(const SolarData& d) {
                 g_wxPressure,
                 p1Str,
                 p2Str,
-                plcTemp
+                plcTemp,
+                (unsigned int)g_autarkyTier,
+                g_relay3_net_on ? "true" : "false"
             );
         } else {
             snprintf(json, sizeof(json),
@@ -3731,7 +3748,8 @@ void logToSupabase(const SolarData& d) {
                 "\"yield_today_wh\":%lu,\"external_load\":%.2f,\"charge_state\":%u,\"state_str\":\"%s\","
                 "\"charger_error\":%u,\"ble_rssi\":%d,\"wifi_rssi\":%d,"
                 "\"net_mbps\":%.2f,\"net_up_mbps\":%.2f,\"net_ping_ms\":%u,\"gw_ping_ms\":%u,\"chip_temp\":%.1f,"
-                "\"temp_dallas1\":%s,\"temp_dallas2\":%s,\"temp_plc\":%.1f}",
+                "\"temp_dallas1\":%s,\"temp_dallas2\":%s,\"temp_plc\":%.1f,"
+                "\"autarky_tier\":%u,\"relay3_net\":%s}",
                 d.solar_power,
                 d.battery_voltage,
                 d.battery_current,
@@ -3749,7 +3767,9 @@ void logToSupabase(const SolarData& d) {
                 temperatureRead(),
                 p1Str,
                 p2Str,
-                plcTemp
+                plcTemp,
+                (unsigned int)g_autarkyTier,
+                g_relay3_net_on ? "true" : "false"
             );
         }
 
