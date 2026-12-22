@@ -51,7 +51,7 @@ Das Gesamtsystem ist in zwei modulare Spezialdokumentationen aufgeteilt:
 
 6. 🧑‍🚀 **Gast-Ankunft & Bedien-Szenarien (UX Thought Experiment):**  
    👉 [**`GUEST_ARRIVAL_SCENARIOS.md`**](./GUEST_ARRIVAL_SCENARIOS.md)  
-   *Druckbare 30-Sekunden-Wandkarte + 3 Szenarien (Nora, Lukas, Bubu) und Querdokument-Audit für das aktuelle System (`v2.7.10`).*
+   *Druckbare 30-Sekunden-Wandkarte + 3 Szenarien (Jonas, Nora, Bubu) und Querdokument-Audit für das aktuelle System (`v2.7.10`).*
 
 ---
 
