@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.7-p0-home-leave";
+static const char* FW_VERSION = "2.7.8-p0-menu";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -2574,10 +2574,10 @@ void renderLcdDashboard() {
         dsp.drawFastHLine(0, 118, 240, TFT_DARKGREY);
         dsp.setTextSize(1);
 
-        // Button A (Left): Inverter (Relay 1 NO)
-        dsp.setTextColor(g_relay1_inverter ? TFT_GREEN : TFT_RED, TFT_BLACK);
+        // Button A (Left): Control Menu
+        dsp.setTextColor(TFT_YELLOW, TFT_BLACK);
         dsp.setCursor(4, 122);
-        dsp.printf("[A]INV:%s", g_relay1_inverter ? "ON" : "OFF");
+        dsp.print("[A] Menu");
 
         // Button B (Center): Next Screen
         dsp.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
@@ -5095,8 +5095,12 @@ void loop() {
         g_lastLocalButtonMs = millis();
         if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         setLcdActivity("BTN [A]", TFT_WHITE);
-        if (g_lcd_page == 0 || g_lcd_page == 1) {
-            // Page 0 (Coconut) & Page 1 (Solar): Toggle Inverter Relay 1
+        if (g_lcd_page == 0) {
+            // Page 0: 1-Click Control Menu
+            M5StamPLC.tone(1800, 50);
+            promptControlMenu();
+        } else if (g_lcd_page == 1) {
+            // Page 1 (Solar): Toggle Inverter Relay 1
             setPlcRelay(0, !g_relay1_inverter);
             if (g_relay1_inverter) {
                 M5StamPLC.tone(1800, 60);

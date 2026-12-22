@@ -665,10 +665,10 @@ function renderLcdDashboard() {
     ctx.fillRect(0, 118, CANVAS_WIDTH, 1);
 
     ctx.font = '800 10px "JetBrains Mono", monospace';
-    // Btn A: Inverter State
-    ctx.fillStyle = g_relay1_inverter ? TFT_GREEN : TFT_RED;
+    // Btn A: Control Menu
+    ctx.fillStyle = TFT_YELLOW;
     ctx.textAlign = 'left';
-    ctx.fillText(`[A]INV:${g_relay1_inverter ? 'ON' : 'OFF'}`, 4, 129);
+    ctx.fillText('[A] Menu', 4, 129);
 
     // Btn B: Next
     ctx.fillStyle = TFT_LIGHTGREY;
@@ -912,7 +912,9 @@ function updateHardwareControlsUI() {
   if (subA) {
     if (g_inControlMenu) {
       subA.textContent = "[A] UP ▲";
-    } else if (g_lcd_page === 0 || g_lcd_page === 1) {
+    } else if (g_lcd_page === 0) {
+      subA.textContent = "[A] CONTROL MENU";
+    } else if (g_lcd_page === 1) {
       subA.textContent = g_relay1_inverter ? "[A] 230V INVERTER: ON" : "[A] 230V INVERTER: OFF";
     } else if (g_lcd_page === 2) {
       subA.textContent = "[A] WI-FI MENU";
@@ -1040,7 +1042,10 @@ function handleButtonA() {
     return;
   }
 
-  if (g_lcd_page === 0 || g_lcd_page === 1) {
+  if (g_lcd_page === 0) {
+    openControlMenu();
+    return;
+  } else if (g_lcd_page === 1) {
     const next = !g_relay1_inverter;
     sendHardwareCmd(
       { action: 'inverter', state: next },
