@@ -314,19 +314,18 @@ function executeMenuSelection() {
     g_autarkyTier = next ? 1 : 0;
     g_autarkyTierStr = next ? 'LIVE_24_7' : 'MANUAL';
   } else if (g_menuSelected === 1) {
-    const next = !g_relay3_net_on;
-    if (!next) {
-      const ok = confirm(
-        'WARNUNG: 12V Wi-Fi & 5G Router (Relais 3 NC) wirklich ausschalten?\nOhne aktiven Autarkie-Takt ist der ESP32 danach remote nicht mehr erreichbar!'
-      );
-      if (!ok) return;
+    if (g_relay3_net_on) {
+      playTone(320, 140);
+      setLcdActivity('OFF LOCKED', TFT_ORANGE);
+      setCmdStatus('🛡️ Remote-OFF gesperrt — nutze Net Reset (4s)!');
+      return;
     }
     sendHardwareCmd(
-      { action: 'net', state: next },
-      `net=${next ? 'on' : 'off'}`,
-      `12V Net (R3) ${next ? 'ON' : 'OFF'}`
+      { action: 'net', state: true },
+      'net=on',
+      '12V Net (R3) ON'
     );
-    g_relay3_net_on = next;
+    g_relay3_net_on = true;
   } else if (g_menuSelected === 2) {
     const ok = confirm(
       '12V Wi-Fi & 5G Router (Relais 3 NC) für 4 Sekunden hart neu starten?\nVerbindung ist ca. 45–60s unterbrochen.'
@@ -851,21 +850,17 @@ window.toggleTerminalRelay = function(relayNum) {
     playTone(next ? 2000 : 1000, next ? 60 : 80);
     setLcdActivity(next ? 'STRIP: ON' : 'STRIP: OFF', next ? TFT_YELLOW : TFT_DARKGREY);
   } else if (relayNum === 3) {
-    const next = !g_relay3_net_on;
-    if (!next) {
-      const ok = confirm(
-        'WARNUNG: 12V Wi-Fi & 5G Router (Relais 3 NC) wirklich ausschalten?\nOhne aktiven Autarkie-Takt ist der ESP32 danach remote nicht mehr erreichbar!'
-      );
-      if (!ok) return;
-    }
-    sendHardwareCmd(
-      { action: 'net', state: next },
-      `net=${next ? 'on' : 'off'}`,
-      `12V Net (R3) ${next ? 'ON' : 'OFF'}`
+    const ok = confirm(
+      '12V Wi-Fi & 5G PoE Router (Relais 3 NC) für 4 Sekunden neu starten?\n(Dauerhaftes Remote-OFF ist als Aussperr-Schutz gesperrt.)'
     );
-    g_relay3_net_on = next;
-    playTone(next ? 2000 : 700, 80);
-    setLcdActivity(next ? 'NET: ON' : 'NET: OFF', next ? TFT_CYAN : TFT_RED);
+    if (!ok) return;
+    sendHardwareCmd(
+      { action: 'net', state: 'reset' },
+      'net=reset',
+      'Net Reset (4s)'
+    );
+    playTone(1800, 80);
+    setLcdActivity('NET RESET', TFT_ORANGE);
   }
   renderLcdDashboard();
 };
@@ -1102,6 +1097,14 @@ function initMQTT() {
           if (g_pendingAckTimer) {
             clearTimeout(g_pendingAckTimer);
             g_pendingAckTimer = null;
+          }
+          if (payload.status === 'blocked') {
+            playTone(320, 140);
+            setLcdActivity('LOCKED', TFT_ORANGE);
+            setCmdStatus('🛡️ Gesperrt: Remote-OFF deaktiviert');
+            updateMqttStatusUI();
+            renderLcdDashboard();
+            return;
           }
           if (payload.autarky_mode !== undefined && payload.autarky_mode !== null) {
             g_autarkyMode = Boolean(payload.autarky_mode);

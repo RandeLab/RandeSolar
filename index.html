@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.10</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.11</span>
           </div>
         </div>
       </div>
@@ -572,7 +572,7 @@
             <li><code>/autarky</code> — Status von Autarkie 2.0, Tier (<code>MANUAL</code> / <code>LIVE_24_7</code> / <code>ECO_SOLAR</code> / <code>ECO_5M_1H</code> / <code>FROST_SLEEP</code>) &amp; Watchdog</li>
             <li><code>/autarky on</code> <em>(<code>ein</code> / <code>1</code>)</em> — Autarkie 2.0 aktivieren (NVS-gespeichert; <code>/autarkie</code> &amp; <code>/autark</code> funktionieren ebenfalls)</li>
             <li><code>/autarky off</code> <em>(<code>aus</code> / <code>0</code>)</em> — Anwesend-Modus: 12V-Netz (R3) bleibt dauerhaft EIN</li>
-            <li><code>/net</code> • <code>/net reset</code> • <code>/net on</code> • <code>/net off</code> — Relais 3 (NC): 12V Wi-Fi &amp; 5G PoE Router (4s Neustart oder Ein/Aus)</li>
+            <li><code>/net</code> • <code>/net reset</code> • <code>/net on</code> — Relais 3 (NC): 12V Wi-Fi &amp; 5G PoE Router (4s Neustart; dauerhaftes Remote-OFF ist gesperrt + 24h Auto-Checkin aktiv)</li>
             <li><code>/inverter on</code> • <code>/inverter off</code> • <code>/inverter toggle</code> <em>(<code>/inv</code>, <code>/230v</code>)</em> — Relais 1 (NO): 230V 6000W Inverter</li>
           </ul>
         </div>
@@ -683,7 +683,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.10</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.11</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -695,6 +695,6 @@
     </footer>
   </div>
 
-  <script src="./web/app.js?v=4.10"></script>
+  <script src="./web/app.js?v=4.11"></script>
 </body>
 </html>

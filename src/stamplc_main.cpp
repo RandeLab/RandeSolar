@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7-autarky2";
+static const char* FW_VERSION = "2.7.1-safety";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -102,6 +102,13 @@ static uint32_t g_lastSolarActiveMs   = 0;           // 10m cloud hold for dayti
 static uint32_t g_lastNetHealthyMs    = 0;           // Self-healing watchdog health timestamp
 static uint32_t g_lastAutoNetResetMs  = 0;           // Rate-limit auto Relay 3 resets to 1/hr
 static uint32_t g_netResetCount       = 0;
+static uint32_t g_netOffSinceMs       = 0;           // Tracks continuous Relay 3 OFF duration
+static bool     g_checkin24hActive    = false;       // True during 24h auto safety check-in
+static bool     g_checkin24hNotified  = false;       // True after Telegram check-in ping sent
+static uint32_t g_checkin24hStartMs   = 0;           // Start timestamp of 5m check-in window
+static uint32_t g_lastLocalButtonMs   = 0;           // Physical StamPLC button press presence guard
+static const uint32_t CHECKIN_24H_INTERVAL_MS = 86400000UL; // 24 hours
+static const uint32_t CHECKIN_24H_WINDOW_MS   = 300000UL;   // 5 minutes
 
 bool isSolarDayActive() {
     return (g_lastSolarActiveMs > 0 && (millis() - g_lastSolarActiveMs < 600000UL));
@@ -790,6 +797,42 @@ void updateAutarkySchedule() {
         setLcdActivity("LOW BATT!", TFT_RED);
     }
 
+    // 24h Auto-Checkin safety net: if Relay 3 stays OFF continuously for 24h
+    // (whether in FROST_SLEEP or left OFF locally in MANUAL mode), wake for 5m
+    // to poll Telegram for setup changes, notify user, and drain LittleFS.
+    if (g_checkin24hActive) {
+        if (!g_checkin24hNotified && WiFi.status() == WL_CONNECTED) {
+            g_checkin24hNotified = true;
+            char msg[260];
+            snprintf(msg, sizeof(msg),
+                "📡 *24h Sicherheits-Checkin (RandeLab):*\nAkku: `%.2f V` | Modus: `%s` | Puffer: %u\nIch bin für 5 Min. online für Telegram-Befehle (z.B. `/autarky off`).",
+                g_data.battery_voltage, getAutarkyTierStr(), (unsigned int)g_bufferedRecordCount);
+            sendTelegramMessage(msg);
+        }
+        if (now - g_checkin24hStartMs >= CHECKIN_24H_WINDOW_MS) {
+            g_checkin24hActive = false;
+            g_checkin24hNotified = false;
+            if (!g_autarkyMode || g_autarkyTier == 3) {
+                setNetRouter(false);
+                g_netOffSinceMs = now;
+                setLcdActivity("24H DONE", TFT_NAVY);
+            }
+        }
+    } else if (!g_relay3_net_on && g_netResetUntilMs == 0) {
+        if (g_netOffSinceMs == 0) g_netOffSinceMs = now;
+        if (now - g_netOffSinceMs >= CHECKIN_24H_INTERVAL_MS) {
+            g_checkin24hActive = true;
+            g_checkin24hNotified = false;
+            g_checkin24hStartMs = now;
+            g_netOffSinceMs = 0;
+            setNetRouter(true);
+            setLcdActivity("24H CHECKIN", TFT_CYAN);
+            Serial.println("[Autarky 2.0 📡] 24h Net-OFF safety check-in! Waking Relay 3 for 5m.");
+        }
+    } else if (g_relay3_net_on) {
+        g_netOffSinceMs = 0;
+    }
+
     if (!g_autarkyMode) {
         g_autarkyTier = 0;
         g_autarkyInBurst = false;
@@ -811,7 +854,8 @@ void updateAutarkySchedule() {
 
     float v = g_data.battery_voltage;
     bool hasValidV = (g_data.has_data && v > 5.0f);
-    bool presentLoad = (g_relay1_inverter || g_data.external_load > 1.0f);
+    bool localBtnPresence = (g_lastLocalButtonMs > 0 && (now - g_lastLocalButtonMs < 21600000UL)); // 6h hold
+    bool presentLoad = (g_relay1_inverter || g_data.external_load > 1.0f || localBtnPresence);
     bool solarDay = isSolarDayActive();
 
     // Debounce timers for voltage drops (ignore while Inverter/present load is active or sun is shining)
@@ -926,13 +970,16 @@ void updateAutarkySchedule() {
         }
     } else if (g_autarkyTier == 3) {
         g_autarkyInBurst = false;
-        if (g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(false);
+        if (g_relay3_net_on && g_netResetUntilMs == 0 && !g_checkin24hActive) setNetRouter(false);
 
         if (hasValidV && v >= 12.15f) {
             if (g_recovVoltSinceMs == 0) g_recovVoltSinceMs = now;
             if (now - g_recovVoltSinceMs >= 300000UL) {
                 g_autarkyTier = 2;
                 g_recovVoltSinceMs = 0;
+                g_checkin24hActive = false;
+                g_checkin24hNotified = false;
+                g_netOffSinceMs = 0;
                 g_autarkyCycleStartMs = now;
                 g_autarkyBurstStartMs = now;
                 g_autarkyInBurst = true;
@@ -1865,9 +1912,18 @@ void handleRelayApi() {
             else if (r == 2) state = !g_led_strip_on;
             else if (r == 3) state = !g_relay3_net_on;
         }
+        if (r == 3 && !state) {
+            server.send(403, "application/json", "{\"status\":\"blocked\",\"action\":\"net\",\"reason\":\"remote_off_disabled\",\"relay3_net\":true}");
+            return;
+        }
         if (r == 1) setPlcRelay(0, state);
         else if (r == 2) setLedStrip(state);
-        else if (r == 3) setNetRouter(state);
+        else if (r == 3) {
+            g_checkin24hActive = false;
+            g_checkin24hNotified = false;
+            g_netOffSinceMs = 0;
+            setNetRouter(true);
+        }
         char resp[200];
         snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"relay\":%d,\"state\":%s,\"inverter\":%s,\"led_strip\":%s,\"relay3_net\":%s}",
                  r, state ? "true" : "false", g_relay1_inverter ? "true" : "false",
@@ -1881,7 +1937,14 @@ void handleRelayApi() {
         } else {
             bool state = (s == "1" || s == "true" || s == "on");
             if (s == "toggle") state = !g_relay3_net_on;
-            setNetRouter(state);
+            if (!state) {
+                server.send(403, "application/json", "{\"status\":\"blocked\",\"action\":\"net\",\"reason\":\"remote_off_disabled\",\"relay3_net\":true}");
+                return;
+            }
+            g_checkin24hActive = false;
+            g_checkin24hNotified = false;
+            g_netOffSinceMs = 0;
+            setNetRouter(true);
             char resp[160];
             snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"action\":\"net\",\"relay3_net\":%s}",
                      g_relay3_net_on ? "true" : "false");
@@ -1907,6 +1970,9 @@ void handleRelayApi() {
         g_lowVolt1200SinceMs = 0;
         g_lowVolt1170SinceMs = 0;
         g_recovVoltSinceMs = 0;
+        g_checkin24hActive = false;
+        g_checkin24hNotified = false;
+        g_netOffSinceMs = 0;
         g_autarkyInBurst = false;
         if (g_autarkyMode) {
             g_autarkyTier = 1;
@@ -1949,6 +2015,12 @@ void drawLcdHeader(const char* title, const char* pageStr) {
         dsp.setTextSize(1);
         dsp.setCursor(140, 5);
         dsp.printf(" %s", g_lastActivity.c_str());
+    } else if (g_checkin24hActive) {
+        dsp.fillRect(136, 2, 100, 14, TFT_DARKGREEN);
+        dsp.setTextColor(TFT_CYAN, TFT_DARKGREEN);
+        dsp.setTextSize(1);
+        dsp.setCursor(142, 5);
+        dsp.print("24H CHECKIN");
     } else {
         if (g_autarkyMode) {
             uint32_t now = millis();
@@ -2626,6 +2698,7 @@ void handleLiveApi() {
         "\"temp_dallas1\":%.1f,\"temp_dallas2\":%.1f,\"temp_plc\":%.1f,\"dallas_count\":%u,"
         "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"relay3_net\":%s,"
         "\"autarky_mode\":%s,\"autarky_burst\":%s,\"autarky_tier\":%u,\"autarky_tier_str\":\"%s\",\"solar_day_active\":%s,"
+        "\"checkin_24h_active\":%s,\"net_off_sec\":%lu,"
         "\"buffered_records\":%u,\"ip\":\"%s\",\"gateway_ip\":\"%s\",\"age_sec\":%lu}",
         d.has_data ? "true" : "false",
         FW_VERSION,
@@ -2687,6 +2760,8 @@ void handleLiveApi() {
         (unsigned int)g_autarkyTier,
         getAutarkyTierStr(),
         isSolarDayActive() ? "true" : "false",
+        g_checkin24hActive ? "true" : "false",
+        (unsigned long)(g_netOffSinceMs > 0 ? (millis() - g_netOffSinceMs) / 1000 : 0),
         (unsigned int)g_bufferedRecordCount,
         WiFi.localIP().toString().c_str(),
         WiFi.gatewayIP().toString().c_str(),
@@ -3348,6 +3423,9 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
                 g_lowVolt1200SinceMs = 0;
                 g_lowVolt1170SinceMs = 0;
                 g_recovVoltSinceMs = 0;
+                g_checkin24hActive = false;
+                g_checkin24hNotified = false;
+                g_netOffSinceMs = 0;
                 g_autarkyInBurst = false;
                 g_autarkyTier = enable ? 1 : 0;
                 g_autarkyCycleStartMs = millis();
@@ -3369,11 +3447,19 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
                     Serial.println("[MQTT 🔄] 12V Router Reset (Relay 3 NC) triggered via MQTT!");
                 } else {
                     bool turnOn = doc.containsKey("state") ? doc["state"].as<bool>() : !g_relay3_net_on;
-                    setNetRouter(turnOn);
+                    if (!turnOn) {
+                        mqttClient.publish(MQTT_TOPIC_ACK, "{\"status\":\"blocked\",\"action\":\"net\",\"reason\":\"remote_off_disabled\",\"relay3_net\":true}");
+                        Serial.println("[MQTT 🛡️] Blocked remote Relay 3 OFF (only reset/on allowed remotely).");
+                        return;
+                    }
+                    g_checkin24hActive = false;
+                    g_checkin24hNotified = false;
+                    g_netOffSinceMs = 0;
+                    setNetRouter(true);
                     char ack[140];
-                    snprintf(ack, sizeof(ack), "{\"status\":\"ok\",\"action\":\"net\",\"relay\":3,\"relay3_net\":%s}", turnOn ? "true" : "false");
+                    snprintf(ack, sizeof(ack), "{\"status\":\"ok\",\"action\":\"net\",\"relay\":3,\"relay3_net\":%s}", g_relay3_net_on ? "true" : "false");
                     mqttClient.publish(MQTT_TOPIC_ACK, ack);
-                    Serial.printf("[MQTT 📡] 12V Router (Relay 3 NC) commanded via MQTT: %s\n", turnOn ? "ON" : "OFF");
+                    Serial.printf("[MQTT 📡] 12V Router (Relay 3 NC) commanded via MQTT: ON\n");
                 }
                 return;
             }
@@ -4063,6 +4149,9 @@ void checkTelegramUpdates() {
                                 g_lowVolt1200SinceMs = 0;
                                 g_lowVolt1170SinceMs = 0;
                                 g_recovVoltSinceMs = 0;
+                                g_checkin24hActive = false;
+                                g_checkin24hNotified = false;
+                                g_netOffSinceMs = 0;
                                 saveAutarkyPref(false);
                                 if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
                                 sendTelegramMessage("🏠 *Anwesend-Modus (Autarkie 2.0 AUS):*\n12V-Netz (Relais 3 NC) bleibt *dauerhaft EIN* — egal wie tief die Spannung unter Last fällt.", fromChatId.c_str());
@@ -4073,6 +4162,9 @@ void checkTelegramUpdates() {
                                 g_lowVolt1200SinceMs = 0;
                                 g_lowVolt1170SinceMs = 0;
                                 g_recovVoltSinceMs = 0;
+                                g_checkin24hActive = false;
+                                g_checkin24hNotified = false;
+                                g_netOffSinceMs = 0;
                                 g_autarkyCycleStartMs = millis();
                                 g_autarkyBurstStartMs = millis();
                                 saveAutarkyPref(true);
@@ -4124,15 +4216,17 @@ void checkTelegramUpdates() {
                                 sendTelegramMessage("🔄 *12V Router (Relais 3 NC) wird neu gestartet (4s Aus)...*", fromChatId.c_str());
                                 triggerNetRouterReset();
                             } else if (cmd.indexOf("off") >= 0 || cmd.indexOf("aus") >= 0 || cmd.indexOf("0") >= 0) {
-                                setNetRouter(false);
-                                sendTelegramMessage("📴 *12V Router (Relais 3 NC) AUSGESCHALTET.*", fromChatId.c_str());
+                                sendTelegramMessage("🛡️ *Sicherheitssperre:* Dauerhaftes Ausschalten von Relais 3 per Fernbefehl ist deaktiviert (Aussperr-Schutz).\nNutze `/net reset` (4s Neustart) oder `/autarky on` (automatischer Spar-Takt mit 24h Check-in).", fromChatId.c_str());
                             } else if (cmd.indexOf("on") >= 0 || cmd.indexOf("ein") >= 0 || cmd.indexOf("1") >= 0) {
+                                g_checkin24hActive = false;
+                                g_checkin24hNotified = false;
+                                g_netOffSinceMs = 0;
                                 setNetRouter(true);
                                 sendTelegramMessage("📡 *12V Router (Relais 3 NC) EINGESCHALTET.*", fromChatId.c_str());
                             } else {
                                 sendTelegramMessage(g_relay3_net_on
-                                    ? "📡 *12V Router (Relais 3 NC):* EIN (NC, 0W Spule)\nBefehle: `/net reset` | `/net off` | `/net on`"
-                                    : "📴 *12V Router (Relais 3 NC):* AUS\nBefehle: `/net on` | `/net reset`",
+                                    ? "📡 *12V Router (Relais 3 NC):* EIN (NC, 0W Spule)\nBefehle: `/net reset` | `/net on`"
+                                    : "📴 *12V Router (Relais 3 NC):* AUS (24h Auto-Checkin aktiv)\nBefehle: `/net on` | `/net reset`",
                                     fromChatId.c_str());
                             }
                         } else if (cmd.startsWith("/ping")) {
@@ -4143,6 +4237,7 @@ void checkTelegramUpdates() {
                                 "Verfügbare Befehle:\n"
                                 "• /status - Technische Zahlen & Messwerte\n"
                                 "• /autarky - Autarkie-Modus (5m/1h) Status & Steuerung 🔋\n"
+                                "• /net - 12V Router 4s Reset & Status 🔄\n"
                                 "• /inverter - Inverter [on/off] manuell schalten ⚡\n"
                                 "• /weather - Lokales Wetter & Solarstrahlung 🌤️\n"
                                 "• /mood - Wie ich mich heute fühle (Tagebuch) 💬\n"
@@ -4456,18 +4551,21 @@ void promptControlMenu() {
         ArduinoOTA.handle();
 
         if (M5StamPLC.BtnA().wasClicked()) {
+            g_lastLocalButtonMs = millis();
             selected = (selected - 1 + TOTAL) % TOTAL;
             lastTouchMs = millis();
             M5StamPLC.tone(1800, 30);
             drawControlMenu(selected);
         }
         if (M5StamPLC.BtnC().wasClicked()) {
+            g_lastLocalButtonMs = millis();
             selected = (selected + 1) % TOTAL;
             lastTouchMs = millis();
             M5StamPLC.tone(1400, 30);
             drawControlMenu(selected);
         }
         if (M5StamPLC.BtnB().wasClicked()) {
+            g_lastLocalButtonMs = millis();
             lastTouchMs = millis();
             M5StamPLC.tone(2000, 60);
             if (selected == 0) {
@@ -4476,6 +4574,9 @@ void promptControlMenu() {
                 g_lowVolt1200SinceMs = 0;
                 g_lowVolt1170SinceMs = 0;
                 g_recovVoltSinceMs = 0;
+                g_checkin24hActive = false;
+                g_checkin24hNotified = false;
+                g_netOffSinceMs = 0;
                 g_autarkyInBurst = false;
                 g_autarkyTier = g_autarkyMode ? 1 : 0;
                 g_autarkyCycleStartMs = millis();
@@ -4483,6 +4584,9 @@ void promptControlMenu() {
                 if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
                 drawControlMenu(selected);
             } else if (selected == 1) {
+                g_checkin24hActive = false;
+                g_checkin24hNotified = false;
+                g_netOffSinceMs = 0;
                 setNetRouter(!g_relay3_net_on);
                 drawControlMenu(selected);
             } else if (selected == 2) {
@@ -4773,6 +4877,7 @@ void loop() {
 
     // Button A: Context-sensitive action per active page!
     if (M5StamPLC.BtnA().wasClicked()) {
+        g_lastLocalButtonMs = millis();
         setLcdActivity("BTN [A]", TFT_WHITE);
         if (g_lcd_page == 0 || g_lcd_page == 1) {
             // Page 0 (Coconut) & Page 1 (Solar): Toggle Inverter Relay 1
@@ -4808,6 +4913,7 @@ void loop() {
 
     // Button B: Cleanly cycle pages across 6 screens (0=Coconut, 1..5=Details)
     if (M5StamPLC.BtnB().wasClicked()) {
+        g_lastLocalButtonMs = millis();
         g_lcd_page = (g_lcd_page + 1) % 6;
         M5StamPLC.tone(1400, 40);
         char act[20];
@@ -4822,6 +4928,7 @@ void loop() {
 
     // Button C: Toggle 12V LED Strip (Page 0), Control Menu (Page 1), or Refresh (Pages 2..5)
     if (M5StamPLC.BtnC().wasClicked()) {
+        g_lastLocalButtonMs = millis();
         if (g_lcd_page == 0) {
             setLedStrip(!g_led_strip_on);
             if (g_led_strip_on) {
