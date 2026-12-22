@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.13</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.14</span>
           </div>
         </div>
       </div>
@@ -560,7 +560,7 @@
     <!-- Voltage Thresholds & Protection Logic Reference -->
     <section class="panel" id="thresholdsPanel" style="border-top-color:var(--accent-green); margin-top:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
-        <h2 style="border:none; margin:0; padding:0;">⚙️ Schwellenwerte &amp; Schutzlogik (FW v2.7.3)</h2>
+        <h2 style="border:none; margin:0; padding:0;">⚙️ Schwellenwerte &amp; Schutzlogik (FW v2.7.4)</h2>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">380 Ah 12V Blei-Bank • Relais 1 &amp; 3</span>
           <a href="https://github.com/RandeLab/RandeSolar/blob/main/AUTARKIE_AND_THRESHOLDS.md" target="_blank" style="padding:4px 10px; background:rgba(0,230,118,0.14); border:1px solid var(--accent-green); color:var(--accent-green); text-decoration:none; border-radius:4px; font-weight:bold; font-size:0.75rem; display:inline-flex; align-items:center; gap:4px;">📄 Volle Doku</a>
@@ -583,6 +583,7 @@
           <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
             <li><strong>Stufe 1 (Soft):</strong> <code>&lt; 11.80 V</code> dauerhaft <strong>15 Min.</strong> → Relais 1 AUS + Telegram-Alert <em>(ignoriert Werkzeug-/Wasserkocher-Spitzen)</em></li>
             <li><strong>Stufe 2 (Not-Aus):</strong> <code>&lt; 11.10 V</code> dauerhaft <strong>5 Min.</strong> → Relais 1 AUS + Telegram-Alert</li>
+            <li><strong>24h Auto-AUS:</strong> Keine StamPLC-Taste (<code>A</code>/<code>B</code>/<code>C</code>) für <strong>24h</strong> → Relais 1 AUS + Telegram-Info</li>
             <li><strong>Boot &amp; Autarkie:</strong> Nach Neustart immer AUS; Autarkie schaltet Relais 1 nie automatisch ein</li>
             <li><em>Hinweis: Manueller Parallelschalter umgeht Relais 1</em></li>
           </ul>
@@ -757,7 +758,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.13</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.14</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -769,6 +770,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=4.13"></script>
+  <script src="./app.js?v=4.14"></script>
 </body>
 </html>

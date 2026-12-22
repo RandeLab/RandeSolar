@@ -1,8 +1,8 @@
 # RandeSolar — Autarkie 2.0 & Schutzschwellen-Referenz
 
 - **Stand:** 2026-12-22
-- **Firmware:** `v2.7.3-inv-debounce` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
-- **Dashboard:** `v4.13` ([index.html](./index.html)) • **Mini Display:** `v2.2` ([mini.html](./mini.html))
+- **Firmware:** `v2.7.4-inv-24h` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
+- **Dashboard:** `v4.14` ([index.html](./index.html)) • **Mini Display:** `v2.2` ([mini.html](./mini.html))
 - **Standort:** RandeLab Merishausen (857 m ü. M.)
 - **Batteriebank:** 4× VOLTIC 95 Ah parallel = **380 Ah @ 12 V** (Blei-Säure) + Victron SmartSolar MPPT 75|15 + RDDSPON 6000W 230V Inverter
 
@@ -23,7 +23,7 @@
 
 ---
 
-## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.3-inv-debounce`)
+## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.4-inv-24h`)
 
 | Subsystem | Bedingung / Schwelle | Debounce / Timer | Aktion |
 |---|---|---|---|
@@ -33,6 +33,7 @@
 | **R3 — 24h Auto-Checkin** | R3 durchgehend **24h AUS** (in `MANUAL` & `FROST_SLEEP`) | **5 Min.** Online-Fenster | Weckt R3, sendet Telegram-Checkin, holt gequeuete Befehle ab, entleert LittleFS |
 | **R1 — Inverter Stufe 1 (Soft)** | `< 11.80 V` (nur wenn R1 EIN) | **15 Min.** durchgehend | Schaltet R1 AUS + Beep + Telegram-Alert *(ignoriert kurze Werkzeug-/Wasserkocher-Spitzen)* |
 | **R1 — Inverter Stufe 2 (Not-Aus)** | `< 11.10 V` (nur wenn R1 EIN) | **5 Min.** durchgehend | Schaltet R1 AUS + Beep + Telegram-Alert |
+| **R1 — 24h Inaktivitäts-Auto-AUS** | Keine StamPLC-Taste (`A`/`B`/`C`) seit **24h** (bei R1 EIN) | **24h** (Reset bei jedem Tastendruck) | Schaltet R1 AUS + Beep + Telegram-Info |
 | **Anwesenheits-Hold** | R1 EIN • Victron `external_load > 1.0 A` • StamPLC-Taste | Taste: **6h Hold** | Blockiert Eco- & Frost-Sleep-Übergänge |
 | **Netz-Watchdog (Self-Heal)** | R3 EIN, aber kein Internet-Ping | **20 Min.** (max. **1×/h**) | Automatischer 4s Router-Reset (`net_resets++`) |
 | **Remote-OFF-Sperre (R3)** | `/net off`, MQTT `state:false`, REST `net=off` / `r=3&state=0` | Permanent aktiv | Blockiert (`HTTP 403` / MQTT `blocked`). Nur **4s Reset** & **ON** fernbedienbar |
@@ -71,7 +72,8 @@ stateDiagram-v2
 
 ## 4. Inverter-Schutz (R1) & Paralleler Handschalter
 
-- **Kein automatisches Einschalten:** Weder beim Boot noch durch Autarkie 2.0 wird Relay 1 jemals automatisch eingeschaltet.
+- **Kein automatisches Einschalten:** Weder beim Boot noch durch Autarkie 2.0 oder die Tasten `[B]`/`[C]` wird Relay 1 automatisch eingeschaltet (Option A).
+- **24h Inaktivitäts-Auto-AUS:** Solange Relay 1 EIN ist, setzt **jeder** physische Tastendruck am StamPLC (`A`, `B` oder `C`) einen 24h-Timer zurück. Erfolgt 24 Stunden lang kein Tastendruck, schaltet Relay 1 automatisch AUS und sendet eine Telegram-Info (`inv_idle_sec` in `/api/live`).
 - **2-Stufen-Debounce gegen Spannungseinbruch:** Beim Starten von Elektrowerkzeugen oder Wasserkocher (80–150 A Spitze) sackt eine 12V-Bank kurzzeitig um `0.6–1.0 V` ab. Der Timer wird sofort zurückgesetzt, sobald die Spannung wieder über der Schwelle liegt.
 - **Manueller Parallelschalter (aktuell nicht detektierbar):** Der parallel zu Relay 1 verdrahtete Handschalter überbrückt Relay 1 vollständig. Weder `relay1_inverter` noch `external_load` am MPPT 75|15 erkennen diesen Zustand. Eine Unterspannungsabschaltung über Relay 1 kann den manuell gebrückten Inverter **nicht** abschalten.
 - **Geplante Lösung (siehe [NOTES.md](./NOTES.md)):** Ein altes 5V-USB-/12V-Netzteil direkt an einer 230V-Steckdose **vor dem 1-0-2-Umschalter** (Inverter-Ausgang) → optoisolierter StamPLC-Eingang **`DI0`** (`M5StamPLC.readPlcInput(0)`), optional zweites Netzteil für den Generator-Pfad an **`DI1`**.

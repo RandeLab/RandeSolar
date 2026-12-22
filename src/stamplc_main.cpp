@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.3-inv-debounce";
+static const char* FW_VERSION = "2.7.4-inv-24h";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -99,6 +99,8 @@ static uint32_t g_lowVolt1200SinceMs  = 0;           // 15m debounce for <12.00V
 static uint32_t g_lowVolt1170SinceMs  = 0;           // 15m debounce for <11.70V
 static uint32_t g_invLow1180SinceMs   = 0;           // 15m debounce for Inverter R1 <11.80V
 static uint32_t g_invLow1110SinceMs   = 0;           // 5m debounce for Inverter R1 <11.10V
+static uint32_t g_lastInverterActivityMs = 0;        // Last physical StamPLC button / R1 ON timestamp
+static const uint32_t INV_INACTIVITY_OFF_MS = 86400000UL; // 24 hours auto-OFF
 static uint32_t g_recovVoltSinceMs    = 0;           // 5m debounce for recovery
 static uint32_t g_lastSolarActiveMs   = 0;           // 10m cloud hold for daytime solar bonus
 static uint32_t g_lastNetHealthyMs    = 0;           // Self-healing watchdog health timestamp
@@ -228,6 +230,7 @@ void triggerStripPulse(uint8_t count = 3) {
 void setPlcRelay(uint8_t relayIdx, bool state) {
     if (relayIdx == 0) {
         g_relay1_inverter = state;
+        g_lastInverterActivityMs = state ? millis() : 0;
         M5StamPLC.writePlcRelay(0, state);
         Serial.printf("[StamPLC ⚡] Relay 1 (Inverter) -> %s\n", state ? "ON" : "OFF");
         setLcdActivity(state ? "INV: ON" : "INV: OFF", state ? TFT_GREEN : TFT_RED);
@@ -853,6 +856,21 @@ void updateAutarkySchedule() {
     } else {
         g_invLow1180SinceMs = 0;
         g_invLow1110SinceMs = 0;
+    }
+
+    // 24h Inactivity Auto-OFF for Relay 1 (6000W Inverter):
+    // Any physical StamPLC button press (A/B/C) resets this 24h timer.
+    if (g_relay1_inverter) {
+        if (g_lastInverterActivityMs == 0) g_lastInverterActivityMs = now;
+        if (now - g_lastInverterActivityMs >= INV_INACTIVITY_OFF_MS) {
+            Serial.println("[Inverter 💤] 24h without physical button press! Auto-cutting Relay 1.");
+            setPlcRelay(0, false);
+            M5StamPLC.tone(800, 200);
+            setLcdActivity("INV 24H OFF", TFT_ORANGE);
+            if (WiFi.status() == WL_CONNECTED) {
+                sendTelegramMessage("💤 *Inverter (R1) 24h Auto-AUS:*\nSeit 24 Stunden wurde keine Taste am StamPLC gedrückt — 230V Inverter (Relais 1) wurde automatisch abgeschaltet.");
+            }
+        }
     }
 
     // 24h Auto-Checkin safety net: if Relay 3 stays OFF continuously for 24h
@@ -2756,7 +2774,7 @@ void handleLiveApi() {
         "\"temp_dallas1\":%.1f,\"temp_dallas2\":%.1f,\"temp_plc\":%.1f,\"dallas_count\":%u,"
         "\"relay1_inverter\":%s,\"relay2_coil\":%s,\"led_strip\":%s,\"relay3_net\":%s,"
         "\"autarky_mode\":%s,\"autarky_burst\":%s,\"autarky_tier\":%u,\"autarky_tier_str\":\"%s\",\"solar_day_active\":%s,"
-        "\"checkin_24h_active\":%s,\"net_off_sec\":%lu,"
+        "\"checkin_24h_active\":%s,\"net_off_sec\":%lu,\"inv_idle_sec\":%lu,"
         "\"buffered_records\":%u,\"ip\":\"%s\",\"gateway_ip\":\"%s\",\"age_sec\":%lu}",
         d.has_data ? "true" : "false",
         FW_VERSION,
@@ -2820,6 +2838,7 @@ void handleLiveApi() {
         isSolarDayActive() ? "true" : "false",
         g_checkin24hActive ? "true" : "false",
         (unsigned long)(g_netOffSinceMs > 0 ? (millis() - g_netOffSinceMs) / 1000 : 0),
+        (unsigned long)((g_relay1_inverter && g_lastInverterActivityMs > 0) ? (millis() - g_lastInverterActivityMs) / 1000 : 0),
         (unsigned int)g_bufferedRecordCount,
         WiFi.localIP().toString().c_str(),
         WiFi.gatewayIP().toString().c_str(),
@@ -4616,6 +4635,7 @@ void promptControlMenu() {
 
         if (M5StamPLC.BtnA().wasClicked()) {
             g_lastLocalButtonMs = millis();
+            if (g_relay1_inverter) g_lastInverterActivityMs = millis();
             selected = (selected - 1 + TOTAL) % TOTAL;
             lastTouchMs = millis();
             M5StamPLC.tone(1800, 30);
@@ -4623,6 +4643,7 @@ void promptControlMenu() {
         }
         if (M5StamPLC.BtnC().wasClicked()) {
             g_lastLocalButtonMs = millis();
+            if (g_relay1_inverter) g_lastInverterActivityMs = millis();
             selected = (selected + 1) % TOTAL;
             lastTouchMs = millis();
             M5StamPLC.tone(1400, 30);
@@ -4630,6 +4651,7 @@ void promptControlMenu() {
         }
         if (M5StamPLC.BtnB().wasClicked()) {
             g_lastLocalButtonMs = millis();
+            if (g_relay1_inverter) g_lastInverterActivityMs = millis();
             lastTouchMs = millis();
             M5StamPLC.tone(2000, 60);
             if (selected == 0) {
@@ -4942,6 +4964,7 @@ void loop() {
     // Button A: Context-sensitive action per active page!
     if (M5StamPLC.BtnA().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         setLcdActivity("BTN [A]", TFT_WHITE);
         if (g_lcd_page == 0 || g_lcd_page == 1) {
             // Page 0 (Coconut) & Page 1 (Solar): Toggle Inverter Relay 1
@@ -4978,6 +5001,7 @@ void loop() {
     // Button B: Cleanly cycle pages across 6 screens (0=Coconut, 1..5=Details)
     if (M5StamPLC.BtnB().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         g_lcd_page = (g_lcd_page + 1) % 6;
         M5StamPLC.tone(1400, 40);
         char act[20];
@@ -4993,6 +5017,7 @@ void loop() {
     // Button C: Toggle 12V LED Strip (Page 0), Control Menu (Page 1), or Refresh (Pages 2..5)
     if (M5StamPLC.BtnC().wasClicked()) {
         g_lastLocalButtonMs = millis();
+        if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         if (g_lcd_page == 0) {
             setLedStrip(!g_led_strip_on);
             if (g_led_strip_on) {
