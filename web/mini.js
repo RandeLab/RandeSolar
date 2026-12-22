@@ -43,16 +43,34 @@ function playTone(freq, durationMs) {
   }
 }
 
-// Hardware State Variables (Mirrors stamplc_main.cpp)
+// Hardware State Variables (Mirrors stamplc_main.cpp v2.7-autarky2)
 let g_lcd_page = 0; // 0=Coconut, 1=Solar, 2=Network, 3=5G, 4=Meteo, 5=Temp
 let g_relay1_inverter = false;
 let g_led_strip_on = true;
-let g_autarkyMode = true;
+let g_relay3_net_on = true;
+let g_autarkyMode = false;
+let g_autarkyTier = 0; // 0=MANUAL, 1=LIVE_24_7, 2=ECO_5M_1H, 3=FROST_SLEEP
+let g_autarkyTierStr = 'MANUAL';
+let g_solarDayActive = false;
+let g_inControlMenu = false;
+let g_menuSelected = 0; // 0..5
 let g_lastActivity = "";
 let g_lastActivityColor = "#00f5ff";
 let g_lastActivityTime = 0;
 let g_lastSyncEpochMs = Date.now();
 let g_mqttConnected = false;
+let g_mqttBrokerConnected = false;
+let g_lastMqttRxMs = 0;
+let g_pendingAckTimer = null;
+let mqttClient = null;
+
+function getAutarkyTierStr() {
+  if (!g_autarkyMode || g_autarkyTier === 0) return 'MANUAL';
+  if (g_autarkyTier === 1) return 'LIVE_24_7';
+  if (g_autarkyTier === 2) return g_solarDayActive ? 'ECO_SOLAR' : 'ECO_5M_1H';
+  if (g_autarkyTier === 3) return 'FROST_SLEEP';
+  return g_autarkyTierStr || 'MANUAL';
+}
 
 // Telemetry State
 let g_data = {
@@ -140,6 +158,18 @@ function initDisplay() {
   if (!canvas) return;
   ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  canvas.addEventListener('click', (e) => {
+    if (!g_inControlMenu) return;
+    const rect = canvas.getBoundingClientRect();
+    const y = (e.clientY - rect.top) * (CANVAS_HEIGHT / rect.height);
+    const idx = Math.floor((y - 17) / 16);
+    if (idx >= 0 && idx <= 5) {
+      g_menuSelected = idx;
+      playTone(2000, 60);
+      executeMenuSelection();
+      renderLcdDashboard();
+    }
+  });
   renderLcdDashboard();
 }
 
@@ -153,7 +183,7 @@ function drawLcdHeader(title, pageStr) {
   ctx.textAlign = 'left';
   ctx.fillText(`${title} ${pageStr}`, 4, 12);
 
-  // Top Right Activity / Autarky Tag (x=136..238)
+  // Top Right Activity / Autarkie 2.0 Tag (mirrors stamplc_main.cpp v2.7)
   const now = Date.now();
   if (now - g_lastActivityTime < 3000) {
     ctx.fillStyle = g_lastActivityColor;
@@ -162,35 +192,172 @@ function drawLcdHeader(title, pageStr) {
     ctx.font = '800 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(g_lastActivity, 186, 12);
-  } else {
-    // Autarky Timer Header
-    const elapsedSec = Math.max(0, Math.floor((now - g_lastSyncEpochMs) / 1000));
-    const cycleSec = 3600;
-    const burstSec = 300;
-    const inBurst = g_relay1_inverter || (elapsedSec < burstSec);
-
-    if (inBurst) {
+  } else if (g_autarkyMode) {
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    if (g_autarkyTier === 1) {
       ctx.fillStyle = TFT_DARKGREEN;
       ctx.fillRect(136, 2, 100, 14);
       ctx.fillStyle = TFT_WHITE;
-      ctx.font = '800 9px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      const remSec = Math.max(0, burstSec - (elapsedSec % burstSec));
-      ctx.fillText(`AUTARK: ${remSec}s`, 186, 12);
-    } else {
+      ctx.fillText('A2: 24/7 LIVE', 186, 12);
+    } else if (g_autarkyTier === 2 && g_solarDayActive) {
+      ctx.fillStyle = TFT_DARKGREEN;
+      ctx.fillRect(136, 2, 100, 14);
+      ctx.fillStyle = TFT_YELLOW;
+      ctx.fillText('A2: ECO+SUN', 186, 12);
+    } else if (g_autarkyTier === 2) {
       ctx.fillStyle = TFT_NAVY;
       ctx.fillRect(136, 2, 100, 14);
       ctx.fillStyle = TFT_CYAN;
-      ctx.font = '800 9px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      const remMin = Math.ceil(Math.max(0, cycleSec - (elapsedSec % cycleSec)) / 60);
-      ctx.fillText(`AUTARK: in ${remMin}m`, 186, 12);
+      ctx.fillText('A2: ECO 5m/1h', 186, 12);
+    } else {
+      ctx.fillStyle = TFT_MAROON;
+      ctx.fillRect(136, 2, 100, 14);
+      ctx.fillStyle = TFT_WHITE;
+      ctx.fillText('A2: FROST SLP', 186, 12);
     }
+  } else if (g_relay1_inverter) {
+    ctx.fillStyle = TFT_DARKGREEN;
+    ctx.fillRect(146, 2, 90, 14);
+    ctx.fillStyle = TFT_WHITE;
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('INV 230V: ON', 191, 12);
+  } else {
+    ctx.fillStyle = g_relay3_net_on ? TFT_NAVY : TFT_MAROON;
+    ctx.fillRect(146, 2, 90, 14);
+    ctx.fillStyle = g_relay3_net_on ? TFT_CYAN : TFT_WHITE;
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(g_relay3_net_on ? '12V NET: ON' : '12V NET: OFF', 191, 12);
   }
 
   // Header Divider
   ctx.fillStyle = TFT_DARKGREY;
   ctx.fillRect(0, 18, CANVAS_WIDTH, 1);
+}
+
+// ==================== CONTROL MENU (v2.7-autarky2) ====================
+function drawControlMenu() {
+  if (!ctx) return;
+  ctx.fillStyle = TFT_BLACK;
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  // Header
+  ctx.fillStyle = TFT_CYAN;
+  ctx.font = '700 10px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`CONTROL MENU • ${getAutarkyTierStr()}`, 4, 11);
+
+  ctx.fillStyle = TFT_DARKGREY;
+  ctx.fillRect(0, 14, CANVAS_WIDTH, 1);
+
+  const items = [
+    `Autarkie 2.0: ${g_autarkyMode ? 'ON' : 'OFF'}`,
+    `12V Net (R3): ${g_relay3_net_on ? 'ON' : 'OFF'}`,
+    'Net Reset (4s)',
+    `Inverter(R1): ${g_relay1_inverter ? 'ON' : 'OFF'}`,
+    `LED Strip(R2):${g_led_strip_on ? 'ON' : 'OFF'}`,
+    '[EXIT]'
+  ];
+
+  ctx.font = '700 10px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  for (let i = 0; i < items.length; i++) {
+    const y = 17 + i * 16;
+    if (i === g_menuSelected) {
+      ctx.fillStyle = (i === 5) ? TFT_MAROON : TFT_NAVY;
+      ctx.fillRect(2, y - 1, 236, 15);
+      ctx.fillStyle = TFT_YELLOW;
+      ctx.fillText(`> ${items[i]}`, 8, y + 10);
+    } else {
+      ctx.fillStyle = (i === 5) ? TFT_RED : TFT_WHITE;
+      ctx.fillText(`  ${items[i]}`, 8, y + 10);
+    }
+  }
+
+  ctx.fillStyle = TFT_DARKGREY;
+  ctx.fillRect(0, 116, CANVAS_WIDTH, 1);
+  ctx.fillStyle = TFT_ORANGE;
+  ctx.font = '700 9px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('[A] Up    [B] Select    [C] Down', CANVAS_WIDTH / 2, 128);
+}
+
+function openControlMenu() {
+  g_inControlMenu = true;
+  g_menuSelected = 0;
+  playTone(1600, 45);
+  renderLcdDashboard();
+}
+
+function closeControlMenu() {
+  g_inControlMenu = false;
+  playTone(1200, 35);
+  renderLcdDashboard();
+}
+
+function toggleControlMenu() {
+  if (g_inControlMenu) closeControlMenu();
+  else openControlMenu();
+}
+
+function executeMenuSelection() {
+  if (g_menuSelected === 0) {
+    const next = !g_autarkyMode;
+    sendHardwareCmd(
+      { action: 'autarky', state: next },
+      `autarky=${next ? 1 : 0}`,
+      `Autarkie 2.0 ${next ? 'ON' : 'OFF'}`
+    );
+    g_autarkyMode = next;
+    g_autarkyTier = next ? 1 : 0;
+    g_autarkyTierStr = next ? 'LIVE_24_7' : 'MANUAL';
+  } else if (g_menuSelected === 1) {
+    const next = !g_relay3_net_on;
+    if (!next) {
+      const ok = confirm(
+        'WARNUNG: 12V Wi-Fi & 5G Router (Relais 3 NC) wirklich ausschalten?\nOhne aktiven Autarkie-Takt ist der ESP32 danach remote nicht mehr erreichbar!'
+      );
+      if (!ok) return;
+    }
+    sendHardwareCmd(
+      { action: 'net', state: next },
+      `net=${next ? 'on' : 'off'}`,
+      `12V Net (R3) ${next ? 'ON' : 'OFF'}`
+    );
+    g_relay3_net_on = next;
+  } else if (g_menuSelected === 2) {
+    const ok = confirm(
+      '12V Wi-Fi & 5G Router (Relais 3 NC) für 4 Sekunden hart neu starten?\nVerbindung ist ca. 45–60s unterbrochen.'
+    );
+    if (!ok) return;
+    sendHardwareCmd(
+      { action: 'net', state: 'reset' },
+      'net=reset',
+      'Net Reset (4s)'
+    );
+    g_inControlMenu = false;
+    setLcdActivity('NET RESET', TFT_ORANGE);
+  } else if (g_menuSelected === 3) {
+    const next = !g_relay1_inverter;
+    sendHardwareCmd(
+      { action: 'inverter', state: next },
+      `inverter=${next ? 1 : 0}`,
+      `Inverter (R1) ${next ? 'ON' : 'OFF'}`
+    );
+    g_relay1_inverter = next;
+  } else if (g_menuSelected === 4) {
+    const next = !g_led_strip_on;
+    sendHardwareCmd(
+      { action: 'strip', state: next },
+      `strip=${next ? 'on' : 'off'}`,
+      `LED Strip (R2) ${next ? 'ON' : 'OFF'}`
+    );
+    g_led_strip_on = next;
+  } else {
+    g_inControlMenu = false;
+  }
 }
 
 function drawRandeChistliTempBar(barX, startY, barW, segH, segGap, temp) {
@@ -314,6 +481,12 @@ function drawNeonCoconutLogo(cx, cy, v, a, load, state) {
 function renderLcdDashboard() {
   if (!ctx) return;
 
+  if (g_inControlMenu) {
+    drawControlMenu();
+    updateHardwareControlsUI();
+    return;
+  }
+
   if (g_lcd_page === 0) {
     // ==================== PAGE 0: COCONUT ====================
     ctx.fillStyle = TFT_BLACK;
@@ -394,9 +567,9 @@ function renderLcdDashboard() {
     ctx.fillStyle = TFT_LIGHTGREY;
     ctx.textAlign = 'center';
     ctx.fillText("[B] Next P2", 120, 124);
-    ctx.fillStyle = TFT_GREEN;
+    ctx.fillStyle = TFT_YELLOW;
     ctx.textAlign = 'right';
-    ctx.fillText("[C] Refresh", 236, 124);
+    ctx.fillText("[C] Menu", 236, 124);
 
   } else if (g_lcd_page === 2) {
     // ==================== PAGE 2: NETWORK & SYNC ====================
@@ -563,15 +736,22 @@ function updateHardwareControlsUI() {
   for (let i = 0; i < 6; i++) {
     const pill = document.getElementById(`pillP${i}`);
     if (pill) {
-      if (i === g_lcd_page) pill.classList.add('active');
+      if (!g_inControlMenu && i === g_lcd_page) pill.classList.add('active');
       else pill.classList.remove('active');
     }
+  }
+  const pillMenu = document.getElementById('pillMenu');
+  if (pillMenu) {
+    if (g_inControlMenu) pillMenu.classList.add('active');
+    else pillMenu.classList.remove('active');
   }
 
   // Update button sub-labels
   const subA = document.getElementById('subLabelA');
   if (subA) {
-    if (g_lcd_page === 0 || g_lcd_page === 1) {
+    if (g_inControlMenu) {
+      subA.textContent = "[A] UP ▲";
+    } else if (g_lcd_page === 0 || g_lcd_page === 1) {
       subA.textContent = g_relay1_inverter ? "[A] 230V INVERTER: ON" : "[A] 230V INVERTER: OFF";
     } else if (g_lcd_page === 2) {
       subA.textContent = "[A] WI-FI MENU";
@@ -586,13 +766,21 @@ function updateHardwareControlsUI() {
 
   const subB = document.getElementById('subLabelB');
   if (subB) {
-    subB.textContent = `[B] NEXT SCREEN (${g_lcd_page}/5)`;
+    if (g_inControlMenu) {
+      subB.textContent = "[B] SELECT ↵";
+    } else {
+      subB.textContent = `[B] NEXT SCREEN (${g_lcd_page}/5)`;
+    }
   }
 
   const subC = document.getElementById('subLabelC');
   if (subC) {
-    if (g_lcd_page === 0) {
+    if (g_inControlMenu) {
+      subC.textContent = "[C] DOWN ▼";
+    } else if (g_lcd_page === 0) {
       subC.textContent = g_led_strip_on ? "[C] 12V STRIP: ON" : "[C] 12V STRIP: OFF";
+    } else if (g_lcd_page === 1) {
+      subC.textContent = "[C] CONTROL MENU";
     } else {
       subC.textContent = "[C] CLOUD REFRESH";
     }
@@ -605,8 +793,21 @@ function handleButtonA() {
   if (btnEl) btnEl.classList.add('pressed');
   setTimeout(() => { if (btnEl) btnEl.classList.remove('pressed'); }, 140);
 
+  if (g_inControlMenu) {
+    g_menuSelected = (g_menuSelected - 1 + 6) % 6;
+    playTone(1800, 30);
+    renderLcdDashboard();
+    return;
+  }
+
   if (g_lcd_page === 0 || g_lcd_page === 1) {
-    g_relay1_inverter = !g_relay1_inverter;
+    const next = !g_relay1_inverter;
+    sendHardwareCmd(
+      { action: 'inverter', state: next },
+      `inverter=${next ? 1 : 0}`,
+      `Inverter (R1) ${next ? 'ON' : 'OFF'}`
+    );
+    g_relay1_inverter = next;
     if (g_relay1_inverter) {
       playTone(1800, 60);
       setLcdActivity("INV: ON", TFT_GREEN);
@@ -635,6 +836,13 @@ function handleButtonB() {
   if (btnEl) btnEl.classList.add('pressed');
   setTimeout(() => { if (btnEl) btnEl.classList.remove('pressed'); }, 140);
 
+  if (g_inControlMenu) {
+    playTone(2000, 60);
+    executeMenuSelection();
+    renderLcdDashboard();
+    return;
+  }
+
   g_lcd_page = (g_lcd_page + 1) % 6;
   playTone(1400, 40);
 
@@ -647,8 +855,21 @@ function handleButtonC() {
   if (btnEl) btnEl.classList.add('pressed');
   setTimeout(() => { if (btnEl) btnEl.classList.remove('pressed'); }, 140);
 
+  if (g_inControlMenu) {
+    g_menuSelected = (g_menuSelected + 1) % 6;
+    playTone(1400, 30);
+    renderLcdDashboard();
+    return;
+  }
+
   if (g_lcd_page === 0) {
-    g_led_strip_on = !g_led_strip_on;
+    const next = !g_led_strip_on;
+    sendHardwareCmd(
+      { action: 'strip', state: next },
+      `strip=${next ? 'on' : 'off'}`,
+      `LED Strip (R2) ${next ? 'ON' : 'OFF'}`
+    );
+    g_led_strip_on = next;
     if (g_led_strip_on) {
       playTone(2000, 60);
       setLcdActivity("STRIP: ON", TFT_YELLOW);
@@ -656,6 +877,9 @@ function handleButtonC() {
       playTone(1000, 80);
       setLcdActivity("STRIP: OFF", TFT_DARKGREY);
     }
+  } else if (g_lcd_page === 1) {
+    openControlMenu();
+    return;
   } else {
     playTone(1500, 50);
     setLcdActivity("REFRESH...", TFT_GREEN);
@@ -665,6 +889,7 @@ function handleButtonC() {
 }
 
 function switchToPage(pageIdx) {
+  g_inControlMenu = false;
   g_lcd_page = pageIdx % 6;
   playTone(1400, 40);
   const act = (g_lcd_page === 0) ? "COCONUT" : `PAGE ${g_lcd_page}/5`;
@@ -680,11 +905,32 @@ function toggleSound() {
   if (soundEnabled) playTone(1800, 50);
 }
 
-// Keyboard shortcuts: A, B, C or Arrows
+// Keyboard shortcuts: A, B, C, Arrows, M (Menu), Esc (Close Menu), 0-5
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
-  if (k === 'a' || e.key === 'ArrowLeft') {
+
+  if (g_inControlMenu) {
+    if (k === 'escape') {
+      e.preventDefault();
+      closeControlMenu();
+    } else if (k === 'a' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      handleButtonA();
+    } else if (k === 'c' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      handleButtonC();
+    } else if (k === 'b' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleButtonB();
+    }
+    return;
+  }
+
+  if (k === 'm') {
+    e.preventDefault();
+    toggleControlMenu();
+  } else if (k === 'a' || e.key === 'ArrowLeft') {
     e.preventDefault();
     handleButtonA();
   } else if (k === 'b' || e.key === 'ArrowDown' || e.key === ' ') {
@@ -694,9 +940,157 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     handleButtonC();
   } else if (k >= '0' && k <= '5') {
-    switchToPage(parseInt(k));
+    switchToPage(parseInt(k, 10));
   }
 });
+
+// ==================== HIVEMQ LIVE MQTT CONTROL ====================
+const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
+const MQTT_TOPIC_TELEMETRY = 'randelab/solar/telemetry';
+const MQTT_TOPIC_ACK = 'randelab/solar/ack';
+const MQTT_TOPIC_CMD = 'randelab/solar/cmd';
+
+function setCmdStatus(text) {
+  const el = document.getElementById('cmdStatusInfo');
+  if (el) el.textContent = text;
+}
+
+function updateMqttStatusUI() {
+  const badge = document.getElementById('mqttStatusBadge');
+  if (!badge) return;
+  const espAlive = g_lastMqttRxMs > 0 && (Date.now() - g_lastMqttRxMs < 45000);
+  if (!g_mqttBrokerConnected) {
+    badge.className = 'mqtt-badge mqtt-offline';
+    badge.textContent = '🔴 MQTT: Offline';
+  } else if (espAlive) {
+    badge.className = 'mqtt-badge mqtt-live';
+    badge.textContent = '🟢 LIVE MQTT (ESP32)';
+  } else {
+    badge.className = 'mqtt-badge mqtt-broker';
+    badge.textContent = '🟡 MQTT Broker OK (ESP?)';
+  }
+}
+
+function initMQTT() {
+  if (typeof mqtt === 'undefined') {
+    console.warn('[Mini MQTT] mqtt.js library not loaded.');
+    updateMqttStatusUI();
+    return;
+  }
+  try {
+    const clientId = 'RandeSolar-Mini-' + Math.random().toString(16).substring(2, 8);
+    mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+      clientId,
+      clean: true,
+      connectTimeout: 5000,
+      reconnectPeriod: 3000
+    });
+
+    mqttClient.on('connect', () => {
+      g_mqttBrokerConnected = true;
+      updateMqttStatusUI();
+      mqttClient.subscribe(MQTT_TOPIC_TELEMETRY);
+      mqttClient.subscribe(MQTT_TOPIC_ACK);
+    });
+
+    mqttClient.on('close', () => {
+      g_mqttBrokerConnected = false;
+      updateMqttStatusUI();
+    });
+
+    mqttClient.on('offline', () => {
+      g_mqttBrokerConnected = false;
+      updateMqttStatusUI();
+    });
+
+    mqttClient.on('error', (err) => {
+      console.warn('[Mini MQTT] error:', err);
+      g_mqttBrokerConnected = false;
+      updateMqttStatusUI();
+    });
+
+    mqttClient.on('message', (topic, message) => {
+      try {
+        const payload = JSON.parse(message.toString());
+        g_lastMqttRxMs = Date.now();
+        g_mqttConnected = true;
+
+        if (topic === MQTT_TOPIC_ACK) {
+          if (g_pendingAckTimer) {
+            clearTimeout(g_pendingAckTimer);
+            g_pendingAckTimer = null;
+          }
+          if (payload.autarky_mode !== undefined && payload.autarky_mode !== null) {
+            g_autarkyMode = Boolean(payload.autarky_mode);
+          }
+          if (payload.autarky_tier !== undefined && payload.autarky_tier !== null) {
+            g_autarkyTier = Number(payload.autarky_tier);
+          }
+          if (payload.autarky_tier_str !== undefined && payload.autarky_tier_str !== null) {
+            g_autarkyTierStr = String(payload.autarky_tier_str);
+          }
+          if (payload.relay3_net !== undefined && payload.relay3_net !== null) {
+            g_relay3_net_on = Boolean(payload.relay3_net);
+          }
+          if (payload.inverter_on !== undefined && payload.inverter_on !== null) {
+            g_relay1_inverter = Boolean(payload.inverter_on);
+          }
+          if (payload.led_strip !== undefined && payload.led_strip !== null) {
+            g_led_strip_on = Boolean(payload.led_strip);
+          }
+          playTone(2400, 45);
+          setLcdActivity('ACK OK', TFT_GREEN);
+          setCmdStatus(`✅ Bestätigt: ${payload.action || 'ok'}`);
+          updateMqttStatusUI();
+          renderLcdDashboard();
+          return;
+        }
+
+        if (topic === MQTT_TOPIC_TELEMETRY) {
+          g_lastSyncEpochMs = Date.now();
+          applyTelemetryRecord(payload, true);
+          updateMqttStatusUI();
+        }
+      } catch (err) {
+        console.warn('[Mini MQTT] parse error:', err);
+      }
+    });
+  } catch (e) {
+    console.warn('[Mini MQTT] init failed:', e);
+    g_mqttBrokerConnected = false;
+    updateMqttStatusUI();
+  }
+}
+
+function sendHardwareCmd(payload, restQuery, label) {
+  let sent = false;
+  if (mqttClient && mqttClient.connected) {
+    mqttClient.publish(MQTT_TOPIC_CMD, JSON.stringify({ ...payload, t: Date.now() }));
+    sent = true;
+    console.log('[Mini MQTT TX]', payload);
+  }
+  if (window.location.protocol !== 'https:' && restQuery) {
+    const bases = ['', 'http://192.168.1.100', 'http://stamplc.local'];
+    bases.forEach((b) => {
+      fetch(`${b}/api/relay?${restQuery}`, { method: 'GET', cache: 'no-store' }).catch(() => {});
+    });
+    sent = true;
+  }
+  if (!sent) {
+    playTone(320, 140);
+    setLcdActivity('NO MQTT!', TFT_RED);
+    setCmdStatus('❌ Offline — Telegram nutzen');
+    return false;
+  }
+
+  if (g_pendingAckTimer) clearTimeout(g_pendingAckTimer);
+  setCmdStatus(`📡 Gesendet: ${label} (warte auf ACK...)`);
+  g_pendingAckTimer = setTimeout(() => {
+    setCmdStatus(`⚠️ Kein ACK (${label}) — schläft ESP32?`);
+    g_pendingAckTimer = null;
+  }, 4500);
+  return true;
+}
 
 // ==================== SUPABASE LIVE TELEMETRY ====================
 const SUPABASE_URL = "https://pakfuetvwpffwfrrxshz.supabase.co";
@@ -715,7 +1109,7 @@ async function loadSupabaseLatest() {
     if (res.ok) {
       const rows = await res.json();
       if (rows && rows.length > 0) {
-        applyTelemetryRecord(rows[0]);
+        applyTelemetryRecord(rows[0], false);
       }
     }
   } catch (err) {
@@ -723,43 +1117,59 @@ async function loadSupabaseLatest() {
   }
 }
 
-function applyTelemetryRecord(row) {
+function applyTelemetryRecord(row, isLiveMqtt = false) {
   if (!row) return;
 
-  if (row.created_at) {
+  if (!isLiveMqtt && row.created_at) {
     g_lastSyncEpochMs = new Date(row.created_at).getTime();
   }
 
-  if (row.solar_power !== undefined) g_data.solar_power = Number(row.solar_power);
-  if (row.battery_voltage !== undefined) g_data.battery_voltage = Number(row.battery_voltage);
-  if (row.battery_current !== undefined) g_data.battery_current = Number(row.battery_current);
-  if (row.yield_today_wh !== undefined) g_data.yield_today_wh = Number(row.yield_today_wh);
-  if (row.external_load !== undefined) g_data.external_load = Number(row.external_load);
-  if (row.charge_state !== undefined) g_data.charge_state = Number(row.charge_state);
-  if (row.ble_rssi !== undefined) g_data.rssi = Number(row.ble_rssi);
+  if (row.solar_power !== undefined && row.solar_power !== null) g_data.solar_power = Number(row.solar_power);
+  if (row.battery_voltage !== undefined && row.battery_voltage !== null) g_data.battery_voltage = Number(row.battery_voltage);
+  if (row.battery_current !== undefined && row.battery_current !== null) g_data.battery_current = Number(row.battery_current);
+  if (row.yield_today_wh !== undefined && row.yield_today_wh !== null) g_data.yield_today_wh = Number(row.yield_today_wh);
+  if (row.external_load !== undefined && row.external_load !== null) g_data.external_load = Number(row.external_load);
+  if (row.charge_state !== undefined && row.charge_state !== null) g_data.charge_state = Number(row.charge_state);
+  if (row.ble_rssi !== undefined && row.ble_rssi !== null) {
+    if (isLiveMqtt || g_lastMqttRxMs === 0) g_data.rssi = Number(row.ble_rssi);
+  }
 
-  if (row.relay1_inverter !== undefined) g_relay1_inverter = Boolean(row.relay1_inverter);
-  if (row.led_strip !== undefined) g_led_strip_on = Boolean(row.led_strip);
+  // Only let Supabase overwrite live fields if no recent MQTT packet arrived
+  const mqttFresh = g_lastMqttRxMs > 0 && (Date.now() - g_lastMqttRxMs < 45000);
+  if (isLiveMqtt || !mqttFresh) {
+    if (row.relay1_inverter !== undefined && row.relay1_inverter !== null) g_relay1_inverter = Boolean(row.relay1_inverter);
+    if (row.led_strip !== undefined && row.led_strip !== null) g_led_strip_on = Boolean(row.led_strip);
+    if (row.relay3_net !== undefined && row.relay3_net !== null) g_relay3_net_on = Boolean(row.relay3_net);
+    if (row.autarky_mode !== undefined && row.autarky_mode !== null) g_autarkyMode = Boolean(row.autarky_mode);
+    if (row.autarky_tier !== undefined && row.autarky_tier !== null) g_autarkyTier = Number(row.autarky_tier);
+    if (row.autarky_tier_str !== undefined && row.autarky_tier_str !== null) g_autarkyTierStr = String(row.autarky_tier_str);
+    if (row.solar_day_active !== undefined && row.solar_day_active !== null) g_solarDayActive = Boolean(row.solar_day_active);
+  }
+
+  if (row.buffered_records !== undefined && row.buffered_records !== null) g_data.buffered_records = Number(row.buffered_records);
+  if (row.ip !== undefined && row.ip !== null) g_data.ip = String(row.ip);
+  if (row.gw_ping_ms !== undefined && row.gw_ping_ms !== null) g_data.gw_ping_ms = Number(row.gw_ping_ms);
 
   if (row.cell_operator) g_data.cell_operator = row.cell_operator;
   if (row.cell_mode) g_data.cell_mode = row.cell_mode;
   if (row.cell_band) g_data.cell_band = row.cell_band;
-  if (row.cell_rsrp !== undefined) g_data.cell_rsrp = Number(row.cell_rsrp);
-  if (row.cell_sinr !== undefined) g_data.cell_sinr = Number(row.cell_sinr);
-  if (row.cell_temp !== undefined) g_data.cell_temp = Number(row.cell_temp);
-  if (row.cell_down_mbps !== undefined) g_data.cell_down_mbps = Number(row.cell_down_mbps);
-  if (row.cell_up_mbps !== undefined) g_data.cell_up_mbps = Number(row.cell_up_mbps);
+  if (row.cell_rsrp !== undefined && row.cell_rsrp !== null) g_data.cell_rsrp = Number(row.cell_rsrp);
+  if (row.cell_sinr !== undefined && row.cell_sinr !== null) g_data.cell_sinr = Number(row.cell_sinr);
+  if (row.cell_temp !== undefined && row.cell_temp !== null) g_data.cell_temp = Number(row.cell_temp);
+  if (row.cell_down_mbps !== undefined && row.cell_down_mbps !== null) g_data.cell_down_mbps = Number(row.cell_down_mbps);
+  if (row.cell_up_mbps !== undefined && row.cell_up_mbps !== null) g_data.cell_up_mbps = Number(row.cell_up_mbps);
 
-  if (row.wx_temp !== undefined) g_data.wx_temp = Number(row.wx_temp);
-  if (row.wx_solar_wm2 !== undefined) g_data.wx_solar_wm2 = Number(row.wx_solar_wm2);
-  if (row.wx_cloud_pct !== undefined) g_data.wx_cloud_pct = Number(row.wx_cloud_pct);
-  if (row.wx_rain_mm !== undefined) g_data.wx_rain_mm = Number(row.wx_rain_mm);
-  if (row.wx_wind_kmh !== undefined) g_data.wx_wind_kmh = Number(row.wx_wind_kmh);
-  if (row.wx_humidity !== undefined) g_data.wx_humidity = Number(row.wx_humidity);
-  if (row.wx_pressure !== undefined) g_data.wx_pressure = Number(row.wx_pressure);
+  if (row.wx_temp !== undefined && row.wx_temp !== null) g_data.wx_temp = Number(row.wx_temp);
+  if (row.wx_solar_wm2 !== undefined && row.wx_solar_wm2 !== null) g_data.wx_solar_wm2 = Number(row.wx_solar_wm2);
+  if (row.wx_cloud_pct !== undefined && row.wx_cloud_pct !== null) g_data.wx_cloud_pct = Number(row.wx_cloud_pct);
+  if (row.wx_rain_mm !== undefined && row.wx_rain_mm !== null) g_data.wx_rain_mm = Number(row.wx_rain_mm);
+  if (row.wx_wind_kmh !== undefined && row.wx_wind_kmh !== null) g_data.wx_wind_kmh = Number(row.wx_wind_kmh);
+  if (row.wx_humidity !== undefined && row.wx_humidity !== null) g_data.wx_humidity = Number(row.wx_humidity);
+  if (row.wx_pressure !== undefined && row.wx_pressure !== null) g_data.wx_pressure = Number(row.wx_pressure);
 
   if (row.temp_dallas1 !== undefined && row.temp_dallas1 !== null) g_data.temp_dallas1 = Number(row.temp_dallas1);
-  if (row.temp_plc !== undefined) g_data.temp_plc = Number(row.temp_plc);
+  if (row.temp_dallas2 !== undefined && row.temp_dallas2 !== null) g_data.temp_dallas2 = Number(row.temp_dallas2);
+  if (row.temp_plc !== undefined && row.temp_plc !== null) g_data.temp_plc = Number(row.temp_plc);
 
   updateStatusFooter();
   renderLcdDashboard();
@@ -774,15 +1184,17 @@ function updateStatusFooter() {
   }
 }
 
-// 1-second display timer tick for autarky header & sync countdown
+// 1-second display timer tick for status badges & sync countdown
 setInterval(() => {
   updateStatusFooter();
+  updateMqttStatusUI();
   renderLcdDashboard();
 }, 1000);
 
 // Startup
 window.addEventListener('DOMContentLoaded', () => {
   initDisplay();
+  initMQTT();
   loadSupabaseLatest();
   setInterval(loadSupabaseLatest, 60000); // Poll Supabase every 60s
 });

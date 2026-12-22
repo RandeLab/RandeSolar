@@ -11,7 +11,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@700;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="./web/mini.css?v=1.0">
+  <link rel="stylesheet" href="./web/mini.css?v=2.0">
+  <script src="https://unpkg.com/mqtt@5.3.5/dist/mqtt.min.js"></script>
 </head>
 <body>
 
@@ -77,7 +78,7 @@
         <span class="m5-red">M5STACK</span> StamPLC
       </div>
       <div class="silkscreen-specs">
-        ESP32-S3FN8 • ST7789v2 1.14" TFT
+        ESP32-S3FN8 • ST7789v2 • LIVE MQTT v2.7
       </div>
     </div>
 
@@ -130,24 +131,26 @@
     <button id="pillP3" class="screen-pill" onclick="switchToPage(3)">📡 P3: 5G Modem</button>
     <button id="pillP4" class="screen-pill" onclick="switchToPage(4)">🌦️ P4: Meteo</button>
     <button id="pillP5" class="screen-pill" onclick="switchToPage(5)">🌡️ P5: Stübli Temp</button>
+    <button id="pillMenu" class="screen-pill menu-pill" onclick="toggleControlMenu()">⚙️ Menu</button>
   </div>
 
   <!-- Sound Toggle & Live Status Strip -->
   <div class="simulator-footer">
     <button id="btnSound" class="btn-sound" onclick="toggleSound()">🔊 BUZZER: ON</button>
+    <span id="mqttStatusBadge" class="mqtt-badge mqtt-offline">🔴 MQTT: Verbinde...</span>
     <div class="status-info-text">
       Cloud Sync: <b id="lastSyncInfo">Verbinde mit Supabase...</b>
     </div>
     <div class="status-info-text">
-      Ziel: <b>RandeLab StamPLC (857m)</b>
+      Befehl: <b id="cmdStatusInfo">Bereit (Live MQTT)</b>
     </div>
   </div>
 
   <!-- Keyboard Shortcuts Guide -->
   <div class="keyboard-guide">
-    Tastatur: <kbd>A</kbd> Inverter / Action • <kbd>B</kbd> oder <kbd>Leertaste</kbd> Nächste Seite • <kbd>C</kbd> Strip / Refresh • <kbd>0</kbd>–<kbd>5</kbd> Direktwahl
+    Tastatur: <kbd>A</kbd> Inverter / Hoch • <kbd>B</kbd> / <kbd>Leertaste</kbd> Weiter / OK • <kbd>C</kbd> Strip / Menü / Runter • <kbd>M</kbd> Menü • <kbd>Esc</kbd> Zurück • <kbd>0</kbd>–<kbd>5</kbd> Seite
   </div>
 
-  <script src="./web/mini.js?v=1.0"></script>
+  <script src="./web/mini.js?v=2.0"></script>
 </body>
 </html>

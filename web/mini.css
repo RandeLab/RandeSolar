@@ -396,6 +396,55 @@ body {
   font-weight: 700;
 }
 
+.screen-pill.menu-pill {
+  border-color: rgba(255, 145, 0, 0.5);
+  color: #ffb74d;
+}
+
+.screen-pill.menu-pill:hover {
+  border-color: #ff9100;
+  color: #ffd400;
+}
+
+.screen-pill.menu-pill.active {
+  background: rgba(255, 145, 0, 0.18);
+  border-color: #ff9100;
+  color: #ffd400;
+  font-weight: 700;
+}
+
+/* MQTT Live Status Badge */
+.mqtt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid var(--case-border);
+  white-space: nowrap;
+}
+
+.mqtt-badge.mqtt-live {
+  background: rgba(0, 230, 118, 0.12);
+  border-color: rgba(0, 230, 118, 0.55);
+  color: #00e676;
+}
+
+.mqtt-badge.mqtt-broker {
+  background: rgba(255, 212, 0, 0.12);
+  border-color: rgba(255, 212, 0, 0.55);
+  color: #ffd400;
+}
+
+.mqtt-badge.mqtt-offline {
+  background: rgba(255, 82, 82, 0.12);
+  border-color: rgba(255, 82, 82, 0.55);
+  color: #ff5252;
+}
+
 /* Sound & Live Status Strip */
 .simulator-footer {
   width: 100%;
