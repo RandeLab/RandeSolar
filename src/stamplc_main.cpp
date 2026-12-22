@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.2-autarky-log";
+static const char* FW_VERSION = "2.7.3-inv-debounce";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -97,6 +97,8 @@ static uint32_t g_autarkyCycleStartMs = 0;           // Eco 60m cycle anchor
 static uint32_t g_autarkyBurstStartMs = 0;           // Eco 5m burst anchor
 static uint32_t g_lowVolt1200SinceMs  = 0;           // 15m debounce for <12.00V
 static uint32_t g_lowVolt1170SinceMs  = 0;           // 15m debounce for <11.70V
+static uint32_t g_invLow1180SinceMs   = 0;           // 15m debounce for Inverter R1 <11.80V
+static uint32_t g_invLow1110SinceMs   = 0;           // 5m debounce for Inverter R1 <11.10V
 static uint32_t g_recovVoltSinceMs    = 0;           // 5m debounce for recovery
 static uint32_t g_lastSolarActiveMs   = 0;           // 10m cloud hold for daytime solar bonus
 static uint32_t g_lastNetHealthyMs    = 0;           // Self-healing watchdog health timestamp
@@ -804,11 +806,53 @@ void updateAutarkySchedule() {
         g_lastSolarActiveMs = now;
     }
 
-    // Always guard Relay 1 (6000W Inverter) against deep discharge
-    if (g_relay1_inverter && g_data.has_data && g_data.battery_voltage > 5.0f && g_data.battery_voltage < 11.80f) {
-        Serial.printf("[Autarky ⚠️] Battery critical (%.2f V < 11.80 V)! Cutting Inverter Relay 1.\n", g_data.battery_voltage);
-        setPlcRelay(0, false);
-        setLcdActivity("LOW BATT!", TFT_RED);
+    // Always guard Relay 1 (6000W Inverter) against deep discharge with 2-stage sag debounce
+    // Stage 1: <11.80V continuously for 15 min (ignores power-tool / kettle voltage sag)
+    // Stage 2: <11.10V continuously for  5 min (emergency cutoff)
+    if (g_relay1_inverter && g_data.has_data && g_data.battery_voltage > 5.0f) {
+        if (g_data.battery_voltage < 11.80f) {
+            if (g_invLow1180SinceMs == 0) g_invLow1180SinceMs = now;
+        } else {
+            g_invLow1180SinceMs = 0;
+        }
+        if (g_data.battery_voltage < 11.10f) {
+            if (g_invLow1110SinceMs == 0) g_invLow1110SinceMs = now;
+        } else {
+            g_invLow1110SinceMs = 0;
+        }
+
+        if (g_invLow1110SinceMs > 0 && (now - g_invLow1110SinceMs >= 300000UL)) {
+            Serial.printf("[Autarky 🔴] Emergency: Battery %.2f V < 11.10 V for 5m! Cutting Inverter Relay 1.\n", g_data.battery_voltage);
+            setPlcRelay(0, false);
+            M5StamPLC.tone(800, 200);
+            setLcdActivity("LOW BATT!", TFT_RED);
+            g_invLow1110SinceMs = 0;
+            g_invLow1180SinceMs = 0;
+            if (WiFi.status() == WL_CONNECTED) {
+                char msg[200];
+                snprintf(msg, sizeof(msg),
+                    "🔴 *Inverter (R1) NOT-ABSCHALTUNG:* Akku lag 5 Min. unter `11.10 V` (aktuell `%.2f V`).",
+                    g_data.battery_voltage);
+                sendTelegramMessage(msg);
+            }
+        } else if (g_invLow1180SinceMs > 0 && (now - g_invLow1180SinceMs >= 900000UL)) {
+            Serial.printf("[Autarky 🟠] Battery %.2f V < 11.80 V for 15m! Cutting Inverter Relay 1.\n", g_data.battery_voltage);
+            setPlcRelay(0, false);
+            M5StamPLC.tone(800, 200);
+            setLcdActivity("LOW BATT!", TFT_RED);
+            g_invLow1180SinceMs = 0;
+            g_invLow1110SinceMs = 0;
+            if (WiFi.status() == WL_CONNECTED) {
+                char msg[220];
+                snprintf(msg, sizeof(msg),
+                    "🟠 *Inverter (R1) Unterspannungsschutz:* Akku lag 15 Min. unter `11.80 V` (aktuell `%.2f V`).",
+                    g_data.battery_voltage);
+                sendTelegramMessage(msg);
+            }
+        }
+    } else {
+        g_invLow1180SinceMs = 0;
+        g_invLow1110SinceMs = 0;
     }
 
     // 24h Auto-Checkin safety net: if Relay 3 stays OFF continuously for 24h
@@ -4994,13 +5038,7 @@ void loop() {
     updateAutarkySchedule();
     updateNetSelfHealWatchdog();
 
-    // Inverter Sleep Guard (Undervoltage Protection):
-    // If battery drops below 11.50V, automatically open Relay 1 (shut off Inverter)
-    if (g_relay1_inverter && g_data.has_data && g_data.battery_voltage > 5.0f && g_data.battery_voltage < 11.50f) {
-        Serial.printf("[StamPLC ⚠️] Low Battery (%.2f V < 11.50 V)! Opening Relay 1 (Inverter Safe Cutoff)...\n", g_data.battery_voltage);
-        setPlcRelay(0, false);
-        M5StamPLC.tone(800, 200);
-    }
+    // Relay 1 undervoltage protection (15m <11.80V / 5m <11.10V) is handled inside updateAutarkySchedule().
 
     // Update onboard NeoPixel state machine
     updateNeoPixel();
