@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.10-p0-autoreturn";
+static const char* FW_VERSION = "2.7.11-wdt-timeouts";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -523,7 +523,8 @@ void drainOfflineRecordsToCloud() {
 
     WiFiClientSecure secClient;
     secClient.setInsecure();
-    secClient.setTimeout(6500);
+    secClient.setTimeout(8);
+    secClient.setHandshakeTimeout(8);
 
     size_t recordsProcessed = 0;
     while (f.available() >= (int)sizeof(OfflineSolarRecord) && recordsProcessed < 500) { // Sync up to 500 records per 2-min cycle
@@ -584,7 +585,10 @@ void drainOfflineRecordsToCloud() {
             }
             jsonArray += "]";
 
+            feedWdt();
             HTTPClient http;
+            http.setConnectTimeout(4500);
+            http.setTimeout(6500);
             if (http.begin(secClient, SUPABASE_URL)) {
                 http.addHeader("Content-Type", "application/json");
                 http.addHeader("apikey", SUPABASE_KEY);
@@ -3301,9 +3305,9 @@ void measureLatency() {
     // 1. Local Router / Gateway Ping (TCP handshake to gateway port 80 or 53)
     {
         WiFiClient gwClient;
-        gwClient.setTimeout(500);
+        gwClient.setTimeout(2);
         uint32_t t0 = millis();
-        if (gwClient.connect(WiFi.gatewayIP(), 80) || gwClient.connect(WiFi.gatewayIP(), 53)) {
+        if (gwClient.connect(WiFi.gatewayIP(), 80, 600) || gwClient.connect(WiFi.gatewayIP(), 53, 600)) {
             g_gwPingMs = millis() - t0;
             gwClient.stop();
         } else {
@@ -3315,9 +3319,9 @@ void measureLatency() {
     // 2. Internet Ping to Cloudflare DNS (1.1.1.1:53)
     {
         WiFiClient pingClient;
-        pingClient.setTimeout(2000);
+        pingClient.setTimeout(3);
         uint32_t t0 = millis();
-        if (pingClient.connect(IPAddress(1, 1, 1, 1), 53)) {
+        if (pingClient.connect(IPAddress(1, 1, 1, 1), 53, 2000)) {
             g_netPingMs = millis() - t0;
             pingClient.stop();
         }
@@ -3343,9 +3347,12 @@ void fetchMeteoSwissWeather(bool force) {
 
     WiFiClientSecure wxClient;
     wxClient.setInsecure();
-    wxClient.setTimeout(4500);
+    wxClient.setTimeout(6);
+    wxClient.setHandshakeTimeout(8);
 
     HTTPClient wxHttp;
+    wxHttp.setConnectTimeout(4000);
+    wxHttp.setTimeout(5000);
     // High-resolution MeteoSwiss ICON-CH model data for Merishausen / Randen (47.7701° N, 8.5738° E, ~857m)
     String wxUrl = "https://api.open-meteo.com/v1/forecast?latitude=47.7701&longitude=8.5738&elevation=857&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_gusts_10m,shortwave_radiation&timezone=Europe%2FZurich";
     
@@ -3411,8 +3418,10 @@ void fetchTeltonika5GMetrics(bool force) {
     }
 
     WiFiClient client;
-    client.setTimeout(3500);
+    client.setTimeout(4);
     HTTPClient http;
+    http.setConnectTimeout(2500);
+    http.setTimeout(3500);
 
     // 1. Authenticate with ubus session if token is empty or expired (tokens last 300s)
     if (g_ubusToken.length() == 0 || now > g_ubusTokenExpires) {
@@ -3558,8 +3567,10 @@ bool triggerRouterSpeedtest() {
     if (g_ubusToken.length() == 0) return false;
 
     WiFiClient client;
-    client.setTimeout(3500);
+    client.setTimeout(4);
     HTTPClient http;
+    http.setConnectTimeout(2500);
+    http.setTimeout(3500);
     bool ok = false;
     if (http.begin(client, "http://192.168.2.1/ubus")) {
         http.addHeader("Content-Type", "application/json");
@@ -3894,9 +3905,12 @@ void logToSupabase(const SolarData& d) {
 
     WiFiClientSecure secClient;
     secClient.setInsecure();
-    secClient.setTimeout(4500);
+    secClient.setTimeout(6);
+    secClient.setHandshakeTimeout(8);
 
     HTTPClient http;
+    http.setConnectTimeout(4000);
+    http.setTimeout(5000);
     if (http.begin(secClient, SUPABASE_URL)) {
         http.addHeader("Content-Type", "application/json");
         http.addHeader("apikey", SUPABASE_KEY);
@@ -4051,9 +4065,12 @@ void sendTelegramMessage(const String& text, const char* targetChatId) {
 
     WiFiClientSecure secClient;
     secClient.setInsecure();
-    secClient.setTimeout(4500);
+    secClient.setTimeout(6);
+    secClient.setHandshakeTimeout(8);
 
     HTTPClient http;
+    http.setConnectTimeout(4000);
+    http.setTimeout(5000);
     String url = "https://api.telegram.org/bot" + String(TELEGRAM_BOT_TOKEN) + "/sendMessage";
     if (http.begin(secClient, url)) {
         http.addHeader("Content-Type", "application/json");
@@ -4154,9 +4171,12 @@ void checkTelegramUpdates() {
     {
         WiFiClientSecure secClient;
         secClient.setInsecure();
-        secClient.setTimeout(4500);
+        secClient.setTimeout(6);
+        secClient.setHandshakeTimeout(8);
 
         HTTPClient http;
+        http.setConnectTimeout(4000);
+        http.setTimeout(5000);
         String url = "https://api.telegram.org/bot" + String(TELEGRAM_BOT_TOKEN) + 
                      "/getUpdates?offset=" + String((long long)(g_lastTelegramUpdateId + 1)) + 
                      "&limit=5&timeout=0";
@@ -5001,6 +5021,8 @@ void setup() {
     }
 
     // Configure MQTT
+    espClient.setTimeout(5);
+    mqttClient.setSocketTimeout(5);
     mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
     mqttClient.setBufferSize(2048);
     mqttClient.setCallback(mqttCallback);
@@ -5118,6 +5140,7 @@ void loop() {
     server.handleClient();
     maintainWiFiConnection();
     reconnectMQTT();
+    feedWdt();
     mqttClient.loop();
     updateDallasSensors();
 
@@ -5272,6 +5295,7 @@ void loop() {
     if (now - lastTelegramCheck >= 6000) {
         lastTelegramCheck = now;
         checkTelegramUpdates();
+        feedWdt();
     }
 
     // Periodic Wi-Fi scan publish (every 5 minutes) so retained message stays fresh for GitHub Pages
@@ -5279,6 +5303,7 @@ void loop() {
     if (WiFi.SSID() == "RandeLab" && now - lastWifiScanPublish >= 300000) {
         lastWifiScanPublish = now;
         triggerWifiScanAndPublish();
+        feedWdt();
     }
 
     // Scheduled Router 5G Speedtest every 6 hours (21,600,000 ms)
@@ -5386,6 +5411,7 @@ void loop() {
     if (now - lastCellCheck >= cellInterval) {
         lastCellCheck = now;
         fetchTeltonika5GMetrics(false);
+        feedWdt();
     }
 
     // Log to Supabase Cloud every 2 minutes (120 seconds) - keeps database calm and clean
@@ -5393,8 +5419,11 @@ void loop() {
     if (now - lastSupabaseLog >= 120000) {
         lastSupabaseLog = now;
         measureLatency();
+        feedWdt();
         fetchTeltonika5GMetrics(false);
+        feedWdt();
         fetchMeteoSwissWeather(false);
+        feedWdt();
 
         SolarData d;
         portENTER_CRITICAL(&g_mux);
@@ -5404,6 +5433,7 @@ void loop() {
         if (d.has_data) {
             logToSupabase(d);
             checkDailyEveningReport(d);
+            feedWdt();
         }
 
         // Drain any stored offline records if Wi-Fi has reconnected
