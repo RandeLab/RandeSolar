@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.4-inv-24h";
+static const char* FW_VERSION = "2.7.5-p0-autarky";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -2423,6 +2423,56 @@ void drawRandeChistliTempBar(int barX, int startY, int barW, int segH, int segGa
     }
 }
 
+void drawPage0AutarkySymbol() {
+    auto& dsp = getDisplayTarget();
+    dsp.setTextSize(1);
+
+    if (g_autarkyMode) {
+        // Glowing battery icon in open right column (x=206..230, clear of coconut)
+        uint16_t col = TFT_GREEN;
+        int bars = 3;
+        const char* lbl = "AUTO";
+
+        if (g_checkin24hActive) {
+            col = TFT_CYAN; bars = 3; lbl = "CHK";
+        } else if (g_autarkyTier == 1) {
+            col = TFT_GREEN; bars = 3; lbl = "AUTO";
+        } else if (g_autarkyTier == 2) {
+            col = TFT_YELLOW; bars = 2; lbl = isSolarDayActive() ? "SUN" : "ECO";
+        } else {
+            col = TFT_RED; bars = 1; lbl = "SLP";
+        }
+
+        dsp.fillRect(213, 10, 10, 3, col);
+        dsp.drawRoundRect(207, 13, 22, 30, 3, col);
+        dsp.drawRoundRect(208, 14, 20, 28, 2, col);
+
+        if (bars >= 1) dsp.fillRect(211, 34, 14, 6, col);
+        if (bars >= 2) dsp.fillRect(211, 26, 14, 6, col);
+        if (bars >= 3) dsp.fillRect(211, 18, 14, 6, col);
+
+        dsp.setTextColor(col, TFT_BLACK);
+        dsp.setCursor(strlen(lbl) == 4 ? 206 : 209, 48);
+        dsp.print(lbl);
+    } else {
+        // Muted house icon = MANUAL / Present mode (24/7 always-on)
+        dsp.drawTriangle(218, 11, 206, 24, 230, 24, TFT_DARKGREY);
+        dsp.drawRect(209, 24, 18, 18, TFT_DARKGREY);
+        dsp.fillRect(215, 32, 6, 10, TFT_CYAN);
+
+        dsp.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        dsp.setCursor(209, 48);
+        dsp.print("MAN");
+    }
+
+    // Tiny Relay 3 (12V Net) live status dot
+    uint16_t netCol = g_relay3_net_on ? TFT_CYAN : TFT_RED;
+    dsp.fillCircle(208, 69, 3, netCol);
+    dsp.setTextColor(netCol, TFT_BLACK);
+    dsp.setCursor(214, 66);
+    dsp.print("NET");
+}
+
 void renderLcdDashboard() {
     auto& dsp = getDisplayTarget();
     M5StamPLC.Display().setBrightness(180);
@@ -2440,6 +2490,9 @@ void renderLcdDashboard() {
         // RandeChistli 8-pixel Hardware Replica (Pixel 0 Status + Pixels 1..7 Temp VU Meter)
         float currentTemp = (g_dallasCount > 0 && g_dallasTemp1 > -50.0f) ? g_dallasTemp1 : g_plcInternalTemp;
         drawRandeChistliTempBar(10, 17, 12, 9, 3, currentTemp);
+
+        // Autarkie 2.0 Mode Symbol & 12V NET Indicator (right side)
+        drawPage0AutarkySymbol();
 
         // Minimal single bottom line for button descriptions matching physical A (Left), B (Center), C (Right)
         dsp.drawFastHLine(0, 118, 240, TFT_DARKGREY);

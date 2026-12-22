@@ -477,6 +477,70 @@ function drawNeonCoconutLogo(cx, cy, v, a, load, state) {
   ctx.stroke();
 }
 
+function drawPage0AutarkySymbol() {
+  if (!ctx) return;
+
+  if (g_autarkyMode) {
+    let col = TFT_GREEN;
+    let bars = 3;
+    let lbl = 'AUTO';
+
+    if (g_autarkyTier === 1) {
+      col = TFT_GREEN; bars = 3; lbl = 'AUTO';
+    } else if (g_autarkyTier === 2) {
+      col = TFT_YELLOW; bars = 2; lbl = g_solarDayActive ? 'SUN' : 'ECO';
+    } else {
+      col = TFT_RED; bars = 1; lbl = 'SLP';
+    }
+
+    // Battery cap & double outline
+    ctx.fillStyle = col;
+    ctx.fillRect(213, 10, 10, 3);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(208, 14, 20, 28);
+
+    // Charge bars (bottom up)
+    if (bars >= 1) ctx.fillRect(211, 34, 14, 6);
+    if (bars >= 2) ctx.fillRect(211, 26, 14, 6);
+    if (bars >= 3) ctx.fillRect(211, 18, 14, 6);
+
+    ctx.fillStyle = col;
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(lbl, 218, 55);
+  } else {
+    // Muted house outline = MANUAL / Present mode
+    ctx.strokeStyle = TFT_DARKGREY;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(218, 11);
+    ctx.lineTo(206, 24);
+    ctx.lineTo(230, 24);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.strokeRect(209, 24, 18, 18);
+
+    ctx.fillStyle = TFT_CYAN;
+    ctx.fillRect(215, 32, 6, 10);
+
+    ctx.fillStyle = TFT_LIGHTGREY;
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('MAN', 218, 55);
+  }
+
+  // Tiny Relay 3 (12V Net) dot
+  const netCol = g_relay3_net_on ? TFT_CYAN : TFT_RED;
+  ctx.fillStyle = netCol;
+  ctx.beginPath();
+  ctx.arc(208, 69, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = '700 8px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('NET', 214, 72);
+}
+
 function renderLcdDashboard() {
   if (!ctx) return;
 
@@ -497,6 +561,9 @@ function renderLcdDashboard() {
     // RandeChistli 8-pixel Temperature Bar on Left
     const currentTemp = (g_data.temp_dallas1 > -50) ? g_data.temp_dallas1 : g_data.temp_plc;
     drawRandeChistliTempBar(10, 17, 12, 9, 3, currentTemp);
+
+    // Autarkie 2.0 Mode Symbol & 12V NET Indicator (right side)
+    drawPage0AutarkySymbol();
 
     // Bottom Navigation Line
     ctx.fillStyle = TFT_DARKGREY;
