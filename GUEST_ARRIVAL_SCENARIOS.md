@@ -21,24 +21,24 @@
 
 ---
 
-## Character 1 — *Jonas* (The Man • Non-Technical Artist-in-Residence)
+## Character 1 — *Jonas* (Non-Technical Artist-in-Residence)
 
-**Profile:** Painter and sound artist arriving alone for a quiet winter weekend. Zero interest in voltages, relays, or Telegram bots — he just wants lights, a kettle, Wi-Fi, and warmth.
+**Profile:** Painter and sound artist arriving alone for a quiet winter weekend. Zero interest in voltages, relays, or Telegram bots — Jonas just wants lights, a kettle, Wi-Fi, and warmth.
 
-**Conditions on Arrival:** Friday 18:30, dark & foggy (`2 °C` outside). The cabin has been empty for 10 days; battery is at **`11.92 V`** (`ECO 5m/1h`). On the StamPLC screen he sees a **glowing yellow Alpine Pine tree + Crescent Moon**, a **red `NET` dot**, and the left temperature bar sitting near the bottom (`6 °C`).
+**Conditions on Arrival:** Friday 18:30, dark & foggy (`2 °C` outside). The cabin has been empty for 10 days; battery is at **`11.92 V`** (`ECO 5m/1h`). On the StamPLC screen, Jonas sees a **glowing yellow Alpine Pine tree + Crescent Moon**, a **red `NET` dot**, and the left temperature bar sitting near the bottom (`6 °C`).
 
-### His Journey Step-by-Step
-1. **Walks in & spots the screen:** He sees **`[A] Menu` | `[B] Next >` | `[C]AUTO:ON`**. He reads the little wall card: *"See a pine tree? Press `[C]` once."*
+### Jonas's Journey Step-by-Step
+1. **Walks in & spots the screen:** Sees **`[A] Menu` | `[B] Next >` | `[C]AUTO:ON`**. Reads the little wall card: *"See a pine tree? Press `[C]` once."*
 2. **Presses `[C]` once:**
    - Crisp high beep (`1800 Hz`).
    - Pine tree vanishes → **Hackteria Neon Coconut** appears!
    - Banner flashes **`HOME: INV ON`**.
    - **Relay 1** clicks ON (230 V Inverter live), **Relay 3** closes (12 V Wi-Fi + 5G PoE starts booting), `autarky_mode = false` saved to NVS.
-3. **Waits for Wi-Fi (the tricky minute):** For ~45–60 seconds, his phone doesn't see `RandeLab` Wi-Fi yet while the TRB500 boots 5G. *(He briefly wonders if it worked — but the `NET` dot on the right is already **cyan**, and the house icon says `MAN`.)*
-4. **Tests a 230 V wall socket:** Plugs in his lamp. Lights turn on immediately! *(Had the big 1-0-2 switch been on `0`, he'd have no 230 V despite the Coconut — hence the sticker recommendation below.)*
-5. **Checks room temperature:** After lighting the wood stove, he watches the left-hand **8-pixel RandeChistli VU bar** climb from blue (`6 °C`) through green (`18 °C`) to warm amber (`21 °C`) without touching a single button.
-6. **Curiously taps `[B]`:** Sees Watts & Volts (`P1/5`), gets confused by `dBm` and `RSRP` on `P3/5`, walks away — **60 seconds later**, the display calmly returns to his Neon Coconut on its own.
-7. **Cloudy Saturday morning:** Even though battery dips briefly under `12.00 V` while boiling water for tea, his **15-minute `< 11.80 V` debounce** keeps the kettle running AND `MANUAL` mode keeps his Wi-Fi permanently ON.
+3. **Waits for Wi-Fi (the tricky minute):** For ~45–60 seconds, Jonas's phone doesn't see `RandeLab` Wi-Fi yet while the TRB500 boots 5G. *(Briefly wonders if it worked — but the `NET` dot on the right is already **cyan**, and the house icon says `MAN`.)*
+4. **Tests a 230 V wall socket:** Plugs in a lamp. Lights turn on immediately! *(Had the big 1-0-2 switch been on `0`, there would be no 230 V despite the Coconut — hence the sticker recommendation below.)*
+5. **Checks room temperature:** After lighting the wood stove, Jonas watches the left-hand **8-pixel RandeChistli VU bar** climb from blue (`6 °C`) through green (`18 °C`) to warm amber (`21 °C`) without touching a single button.
+6. **Curiously taps `[B]`:** Sees Watts & Volts (`P1/5`), gets confused by `dBm` and `RSRP` on `P3/5`, walks away — **60 seconds later**, the display calmly returns to the Neon Coconut on its own.
+7. **Cloudy Saturday morning:** Even though battery dips briefly under `12.00 V` while boiling water for tea, the **15-minute `< 11.80 V` debounce** keeps the kettle running AND `MANUAL` mode keeps Wi-Fi permanently ON.
 8. **Sunday departure:** Reads the card, presses **`[C]`** once on the Coconut → low tone (`1000 Hz`), **Pine Tree** returns, Inverter clicks OFF, `AUTARKIE ON` flashes, local presence hold clears. Done in 2 seconds!
 
 ### UX Friction Points Found for Jonas
@@ -48,32 +48,32 @@
 
 ---
 
-## Character 2 — *Nora* (The Woman • High-Tech Embedded Maker)
+## Character 2 — *Nora* (High-Tech Embedded Maker)
 
 **Profile:** Firmware engineer visiting to build a workshop shelf with a circular saw and run RF tests on the TRB500. Reads schematics for fun and immediately opens the web dashboard on the train.
 
-### Her Journey Step-by-Step
+### Nora's Journey Step-by-Step
 1. **On the train (1 hour before arrival):**
    - Opens https://randelab.github.io/RandeSolar/ and checks **Plot 5** (*Autarkie 2.0 Status & 12V-Netz (R3) Verlauf*) — confirms the cabin spent the night in `ECO (5m/1h)` and hit `ECO_SOLAR` at 09:30 with `12.48 V`.
-   - Sends **`/autarky off`** to **`@RandeSolarBot`**. Even if the cabin were sleeping in a 55-minute Eco gap, Telegram queues it server-side and wakes RandeLab into permanent `MANUAL` 24/7 mode before she arrives.
+   - Sends **`/autarky off`** to **`@RandeSolarBot`**. Even if the cabin were sleeping in a 55-minute Eco gap, Telegram queues it server-side and wakes RandeLab into permanent `MANUAL` 24/7 mode before arrival.
    - *(Checks `/inverter`: understands that remote `/autarky off` intentionally does **not** auto-start the 6000 W inverter unattended for fire/heater safety.)*
 2. **Walks into the cabin:**
-   - Sees the **Neon Coconut** + grey `MAN` house + cyan `NET` dot (her `/autarky off` already ran!).
+   - Sees the **Neon Coconut** + grey `MAN` house + cyan `NET` dot (the `/autarky off` command already ran!).
    - Opens **`[A] Menu`** on Page 0 (or clicks `R1 • INV` on [mini.html](./mini.html)) and turns **Inverter (R1) ON**.
    - Browses Pages `1–5` with `[B]` to verify BLE RSSI (`-63 dBm`), `Buf: 0rec`, TRB500 `5G-NSA`, MeteoSwiss irradiance, and Dallas 1-Wire ID (`temp_dallas1`). Walks away → LCD returns to Page 0 after 60 s.
 3. **Runs heavy power tools (circular saw + vacuum):**
    - Startup surges sag the 12 V bank to `11.35 V` for 3 seconds. Because of **`v2.7.3` 2-stage debounce** (`15 min < 11.80 V` / `5 min < 11.10 V`), Relay 1 does **not** trip mid-cut!
-   - When planning 3 hours of heavy sawing on a cloudy winter day, she turns the big **1-0-2 switch** `1 → 0 → 2` (Generator) and fires up the shed generator (note: Relay 3 stays happily powered from the 12 V Victron Load Output, so Wi-Fi/5G never even drops during the switchover!).
+   - When planning 3 hours of heavy sawing on a cloudy winter day, Nora turns the big **1-0-2 switch** `1 → 0 → 2` (Generator) and fires up the shed generator (note: Relay 3 stays happily powered from the 12 V Victron Load Output, so Wi-Fi/5G never even drops during the switchover!).
 4. **Explores safety locks:**
-   - Tries `/net off` in Telegram and `curl http://192.168.1.100/api/relay?net=off` → gets **`HTTP 403`** (`remote_off_disabled`)! Appreciates that she can't accidentally lock herself out remotely; `/net reset` (4 s power-cycle) still works.
-   - Restarts the ESP32 after tinkering → **`v2.7.9` NVS boot-restore** detects `MANUAL` + `inv_on = true` (non-brownout) and restores **Relay 1 ON** immediately without dropping her workbench 230 V, and **`v2.7.6`** does **not** waste GoMo data on a boot speedtest.
+   - Tries `/net off` in Telegram and `curl http://192.168.1.100/api/relay?net=off` → gets **`HTTP 403`** (`remote_off_disabled`)! Appreciates being unable to accidentally lock out remote access; `/net reset` (4 s power-cycle) still works.
+   - Restarts the ESP32 after tinkering → **`v2.7.9` NVS boot-restore** detects `MANUAL` + `inv_on = true` (non-brownout) and restores **Relay 1 ON** immediately without dropping workbench 230 V, and **`v2.7.6`** does **not** waste GoMo data on a boot speedtest.
 5. **Departure:**
    - Returns 1-0-2 switch to `1` (Inverter), turns off the generator, confirms the **hidden parallel inverter key switch** is OFF (key stashed), presses **`[C]`** once on Page 0 → **Pine Tree** appears, Inverter OFF, Autarkie 2.0 ON.
-   - Double-checks `/status` from her car on the way down the Randen ridge.
+   - Double-checks `/status` from the car on the way down the Randen ridge.
 
 ### UX Friction Points Found for Nora
 - **Hidden key switch bypass:** Clearly document on the cabinet that the parallel key switch bypasses **both** the `15m/5m` battery protection and the `24h` auto-OFF timer.
-- **No direct 230 V / Generator sensing yet:** Adding the planned `DI0` / `DI1` 5 V wall-wart taps ([NOTES.md](./NOTES.md)) would let her see Inverter-vs-Generator state live from Zürich.
+- **No direct 230 V / Generator sensing yet:** Adding the planned `DI0` / `DI1` 5 V wall-wart taps ([NOTES.md](./NOTES.md)) would show Inverter-vs-Generator state live from Zürich.
 
 ---
 
