@@ -3,8 +3,12 @@
 **Standort:** RandeLab • Underes Ätzisloo 189, 8232 Merishausen / Randen  
 **Koordinaten:** 47.7701° N, 8.5738° E • **857 m ü. M.** (Amtl. Gebäudeadresse GWR / Swisstopo)  
 **Systemtyp:** Autonomes Dual-WAN / 5G-Mobilfunk-Inselnetzwerk mit ubus JSON-RPC Telemetrie  
-**Stand:** November 2026  
+**Stand:** November 2026 *(historische Erst-Dokumentation)*  
 **Schwesterdokument:** 👉 [**`SOLAR_SYSTEM_ARCHITECTURE.md`**](./SOLAR_SYSTEM_ARCHITECTURE.md) (PV-Kraftwerk, Batteriespeicher & 230V-Inverter)
+
+> [!NOTE]
+> **Update Dezember 2026 (`FW v2.7.10-p0-autoreturn`):** Der ursprüngliche Stand November 2026 unten (230V-PoE-Speisung) bleibt als historische Referenz unverändert erhalten. Im **Live-System** wurde die **12V-PoE-Umstellung** abgeschlossen: TP-Link WLAN-AP und Teltonika TRB500 5G laufen jetzt direkt auf **12V DC (~2.5–3.7 W)** über **Victron Load Output (`Always on`) → StamPLC Relay 3 NC** mit **Autarkie 2.0** (Eco 5m/55m + Solarbonus, Frost-Sleep `< 11.70 V`, 24h-Auto-Checkin, Remote-OFF-Sperre), **20-Min. Self-Heal-Watchdog** (4s Reset, max. 1×/h) und **6h-Speedtest-Intervall** (Boot-Speedtest-Bug seit `v2.7.6` behoben).  
+> Aktuelle Schwellen & Relais-Steuerung: 👉 [**`AUTARKIE_AND_THRESHOLDS.md`**](./AUTARKIE_AND_THRESHOLDS.md)
 
 ---
 

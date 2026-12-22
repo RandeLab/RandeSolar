@@ -1,8 +1,8 @@
 # RandeSolar — Autarkie 2.0 & Schutzschwellen-Referenz
 
 - **Stand:** 2026-12-22
-- **Firmware:** `v2.7.4-inv-24h` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
-- **Dashboard:** `v4.14` ([index.html](./index.html)) • **Mini Display:** `v2.2` ([mini.html](./mini.html))
+- **Firmware:** `v2.7.10-p0-autoreturn` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
+- **Dashboard:** `v4.14` ([index.html](./index.html)) • **Mini Display:** `v2.5` ([mini.html](./mini.html))
 - **Standort:** RandeLab Merishausen (857 m ü. M.)
 - **Batteriebank:** 4× VOLTIC 95 Ah parallel = **380 Ah @ 12 V** (Blei-Säure) + Victron SmartSolar MPPT 75|15 + RDDSPON 6000W 230V Inverter
 
@@ -12,7 +12,7 @@
 
 | Relais (M5Stack StamPLC) | Kontakt | Verbraucher | Verhalten & Ruhestrom |
 |---|---|---|---|
-| **Relay 1** (`ch 0`) | **NO** (Normally Open) | 6000W 230V Inverter Remote-Switch | Nach Boot **immer AUS**. Schaltet bei Unterspannung mit 2-Stufen-Debounce ab. |
+| **Relay 1** (`ch 0`) | **NO** (Normally Open) | 6000W 230V Inverter Remote-Switch | **NVS Boot-Restore** nur im Presence-Modus (`!autarky && inv_on && !brownout`); im Autarkie-Modus immer AUS. Schaltet bei Unterspannung mit 2-Stufen-Debounce ab. |
 | **Relay 2** (`ch 1`) | **NC** (Normally Closed) | 12V LED Strip (`Coco-Disco`) | Spule `0` = EIN (0 W Spulenstrom) |
 | **Relay 3** (`ch 2`) | **NC** (Normally Closed) | **12V Wi-Fi Router + Teltonika TRB500 5G** (passives 12V PoE über Victron Load Output) | Spule `0` = EIN (0 W Spulenstrom). Gesamtlast ca. **`0.20–0.30 A` (~2.5–3.7 W)**. |
 | **Relay 4** (`ch 3`) | — | Frei / Reserve | Unbelegt |
@@ -23,7 +23,7 @@
 
 ---
 
-## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.4-inv-24h`)
+## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.10-p0-autoreturn`)
 
 | Subsystem | Bedingung / Schwelle | Debounce / Timer | Aktion |
 |---|---|---|---|
@@ -37,7 +37,8 @@
 | **Anwesenheits-Hold** | R1 EIN • Victron `external_load > 1.0 A` • StamPLC-Taste | Taste: **6h Hold** | Blockiert Eco- & Frost-Sleep-Übergänge |
 | **Netz-Watchdog (Self-Heal)** | R3 EIN, aber kein Internet-Ping | **20 Min.** (max. **1×/h**) | Automatischer 4s Router-Reset (`net_resets++`) |
 | **Remote-OFF-Sperre (R3)** | `/net off`, MQTT `state:false`, REST `net=off` / `r=3&state=0` | Permanent aktiv | Blockiert (`HTTP 403` / MQTT `blocked`). Nur **4s Reset** & **ON** fernbedienbar |
-| **5G Speedtest (TRB500)** | Nur in `MANUAL` oder `LIVE_24_7` | Alle **6h** | Automatischer Ookla-Test (im Eco/Frost-Modus pausiert) |
+| **5G Speedtest (TRB500)** | Nur in `MANUAL` oder `LIVE_24_7` | Alle **6h** | Automatischer Ookla-Test (kein Boot-Test seit `v2.7.6`; im Eco/Frost-Modus pausiert) |
+| **LCD Page 0 Auto-Return** | Seiten `1–5` ohne Tastendruck | **60 s** | Kehrt automatisch zu Seite 0 (`Coconut` / `Alpine Pine`) zurück |
 | **ESP32 Task Watchdog** | Loop/Netzwerk hängt | **60 s** | Hardware-Reset (beim OTA-Start sauber abgemeldet) |
 
 ---
@@ -72,7 +73,7 @@ stateDiagram-v2
 
 ## 4. Inverter-Schutz (R1) & Paralleler Handschalter
 
-- **Kein automatisches Einschalten:** Weder beim Boot noch durch Autarkie 2.0 oder die Tasten `[B]`/`[C]` wird Relay 1 automatisch eingeschaltet (Option A).
+- **NVS Boot-Restore & lokaler `[C]AUTO`-Toggle:** Seit `v2.7.9` wird der Zustand von Relay 1 in NVS (`inv_on`) gespeichert und nach einem Neustart **nur im Presence-Modus ohne Brownout** (`!autarky && inv_on && esp_reset_reason() != ESP_RST_BROWNOUT`) wiederhergestellt; im Autarkie-Modus bleibt R1 beim Boot immer AUS. Fernbefehle (`/autarky off`, Mini `[C]`) schalten R1 nie automatisch ein — **nur** der physische 1-Klick-Toggle **`[C]AUTO`** auf Seite 0 vor Ort (`Autarkie ON → OFF`) startet R1 + weckt R3 direkt.
 - **24h Inaktivitäts-Auto-AUS:** Solange Relay 1 EIN ist, setzt **jeder** physische Tastendruck am StamPLC (`A`, `B` oder `C`) einen 24h-Timer zurück. Erfolgt 24 Stunden lang kein Tastendruck, schaltet Relay 1 automatisch AUS und sendet eine Telegram-Info (`inv_idle_sec` in `/api/live`).
 - **2-Stufen-Debounce gegen Spannungseinbruch:** Beim Starten von Elektrowerkzeugen oder Wasserkocher (80–150 A Spitze) sackt eine 12V-Bank kurzzeitig um `0.6–1.0 V` ab. Der Timer wird sofort zurückgesetzt, sobald die Spannung wieder über der Schwelle liegt.
 - **Manueller Parallelschalter (aktuell nicht detektierbar):** Der parallel zu Relay 1 verdrahtete Handschalter überbrückt Relay 1 vollständig. Weder `relay1_inverter` noch `external_load` am MPPT 75|15 erkennen diesen Zustand. Eine Unterspannungsabschaltung über Relay 1 kann den manuell gebrückten Inverter **nicht** abschalten.
@@ -103,9 +104,12 @@ Richtwerte für eine **unbelastete 12V-Blei-Säure-Batterie** (Ruhespannung, ca.
 
 ## 6. Bedienwege & Fernsteuerungs-Sicherheit
 
-- **StamPLC Display (vor Ort):** Seite 1 → **`[C] Menu`** (`Autarkie 2.0`, `12V Net (R3)`, `Net Reset (4s)`, `Inverter (R1)`, `LED Strip (R2)`). Dauerhaftes Ausschalten von R3 ist nur hier lokal möglich (mit 24h-Auto-Checkin).
-- **Online-Dashboard (`v4.13`):** Panel 5 (*Winter-Autarkie 2.0*) mit Buttons `🔋 Autarkie`, `🏠 24/7`, `🔄 Net Rst` sowie Plot 5 (*Status- & R3-Verlauf*).
-- **Mini Display (`mini.html` `v2.2`):** Live-MQTT + ACK, `v2.7` Control-Menü (`[C] Menu` auf Seite 1 oder Taste `M`) und klickbare DIN-Klemmen oben (`R3 • NET` löst sicher einen 4s-Reset aus).
+- **StamPLC Display (vor Ort):**
+  - **Seite 0:** **`[A] Menu`** (Direktzugriff ins Control-Menü) • **`[B] Next >`** (Seiten `0–5`) • **`[C]AUTO:ON/OFF`** (1-Klick Ankunft/Abreise: `ON → OFF` weckt R3 + schaltet R1 lokal EIN und wechselt das Emblem von **Neon Alpine Pine + Sonne/Mond** zu **Neon Coconut**; `OFF → ON` schaltet R1 AUS + löscht den Präsenz-Hold). Automatische Rückkehr nach **60 s** zu Seite 0.
+  - **Seite 1:** **`[A] Inv`** • **`[B] Next >`** • **`[C] Menu`** (`Autarkie 2.0`, `12V Net (R3)`, `Net Reset (4s)`, `Inverter (R1)`, `LED Strip (R2)`). Dauerhaftes Ausschalten von R3 ist nur hier lokal möglich (mit 24h-Auto-Checkin).
+  - *Praxis-Leitfaden:* Siehe [GUEST_ARRIVAL_SCENARIOS.md](./GUEST_ARRIVAL_SCENARIOS.md) (inkl. 30-Sek.-Wandkarte).
+- **Online-Dashboard (`v4.14`):** Panel 5 (*Winter-Autarkie 2.0*) mit Buttons `🔋 Autarkie`, `🏠 24/7`, `🔄 Net Rst` sowie Plot 5 (*Status- & R3-Verlauf*).
+- **Mini Display (`mini.html` `v2.5`):** Live-MQTT + ACK, Seite 0 `[A] Menu` / `[C]AUTO` (schaltet R1 fernbedient **nicht** automatisch ein), Seite 1 `[C] Menu` (Taste `M`) und klickbare DIN-Klemmen oben (`R3 • NET` löst sicher einen 4s-Reset aus).
 - **Telegram (`@RandeSolarBot`):** Warteschlange auf Telegram-Servern! Nachrichten wie **`/autarky off`** kommen auch während des Eco-Schlafs an und werden beim nächsten 5-Min.-Aufwachen (oder beim 24h-Checkin) verarbeitet.
   - `/autarky` | `/autarky on` | `/autarky off`
   - `/net` | `/net reset` | `/net on` *(`/net off` gesperrt)*

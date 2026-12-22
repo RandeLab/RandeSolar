@@ -3,8 +3,12 @@
 **Standort:** RandeLab • Underes Ätzisloo 189, 8232 Merishausen / Randen  
 **Koordinaten:** 47.7701° N, 8.5738° E • **857 m ü. M.** (Amtl. Gebäudeadresse GWR / Swisstopo)  
 **Systemtyp:** Autonomes Off-Grid Solar-Inselnetz mit 12V-Batteriespeicher & 230V-Wechselrichter  
-**Stand:** November 2026  
+**Stand:** November 2026 *(historische Erst-Dokumentation)*  
 **Schwesterdokument:** 👉 [**`NETWORK_5G_INFRASTRUCTURE.md`**](./NETWORK_5G_INFRASTRUCTURE.md) (5G Gateway, ubus API, Band-Locking & Wi-Fi)
+
+> [!NOTE]
+> **Update Dezember 2026 (`FW v2.7.10-p0-autoreturn` / Dashboard `v4.14` / Mini `v2.5`):** Der ursprüngliche Stand November 2026 unten (230V-Router-Versorgung) bleibt als historische Referenz unverändert erhalten. Im **Live-System** laufen TP-Link WLAN-AP und Teltonika TRB500 5G jetzt direkt auf **12V DC (`~0.20–0.30 A` / `~2.5–3.7 W`)** über passives 12V-PoE vom **Victron MPPT 75|15 Load Output (`Always on`) → StamPLC Relay 3 NC** mit **Autarkie 2.0**, 24h-Auto-Checkin, 15m/5m Inverter-Debounce, 24h Inaktivitäts-Auto-AUS und NVS Boot-Restore (im Presence-Modus).  
+> Aktuelle Betriebs- & Schutzreferenz: 👉 [**`AUTARKIE_AND_THRESHOLDS.md`**](./AUTARKIE_AND_THRESHOLDS.md) • 👉 [**`GUEST_ARRIVAL_SCENARIOS.md`**](./GUEST_ARRIVAL_SCENARIOS.md)
 
 ---
 
