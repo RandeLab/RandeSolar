@@ -35,7 +35,7 @@
             <span class="sub-chip">VICTRON MPPT 75|15</span>
             <span class="sub-chip" style="color:var(--accent-yellow)">Solarologie Panel</span>
             <span class="sub-chip" id="deviceModel">BLE TELEMETRY</span>
-            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.9</span>
+            <span class="sub-chip" style="color:var(--accent-pink); font-weight:700;">v4.10</span>
           </div>
         </div>
       </div>
@@ -84,7 +84,7 @@
           <span class="status-text" id="statusText">Verbinde...</span>
         </div>
 
-        <a href="https://t.me/RandeSolarBot" id="telegramBotBtn" target="_blank" class="btn" style="gap:6px;" title="RandeSolar Telegram Bot öffnen (/status, /mood, /speed)">
+        <a href="https://t.me/RandeSolarBot" id="telegramBotBtn" target="_blank" class="btn" style="gap:6px;" title="RandeSolar Telegram Bot öffnen (/status, /autarky, /net, /inverter, /speed)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
             <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
           </svg>
@@ -546,6 +546,43 @@
       </div>
     </section>
 
+    <!-- Telegram Bot Commands Reference -->
+    <section class="panel" id="telegramPanel" style="border-top-color:var(--accent-blue); margin-top:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+        <h2 style="border:none; margin:0; padding:0;">✈️ Telegram Bot Befehle (@RandeSolarBot)</h2>
+        <a href="https://t.me/RandeSolarBot" target="_blank" style="padding:4px 10px; background:rgba(0,180,255,0.18); border:1px solid var(--accent-blue); color:var(--accent-blue); text-decoration:none; border-radius:4px; font-weight:bold; font-size:0.75rem; display:inline-flex; align-items:center; gap:4px;">✈️ @RandeSolarBot öffnen</a>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; font-size:0.82rem; line-height:1.55;">
+        <div style="padding:12px 14px; border:1px solid var(--border); border-radius:var(--border-radius); background:rgba(0,0,0,0.18);">
+          <strong style="color:var(--accent-blue); font-size:0.88rem; display:block; margin-bottom:8px;">📊 Telemetrie &amp; Diagnose</strong>
+          <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><code>/status</code> — Vollständige Messwerte (Solar, Akku V/SoC/Min-Max, 5G, Ping, WLAN, ESP32)</li>
+            <li><code>/speed</code> — Live 5G Ookla-Speedtest (TRB500) + Ping/DNS/Signal</li>
+            <li><code>/weather</code> <em>(<code>/wetter</code>, <code>/climate</code>)</em> — MeteoSwiss ICON Mikroklima &amp; Solarstrahlung</li>
+            <li><code>/mood</code> <em>(<code>/feel</code>, <code>/wiegehts</code>, <code>/story</code>, <code>/tagebuch</code>)</em> — Tagebuch / Stimmungsbericht</li>
+            <li><code>/ping</code> — Online-Verbindungstest (<code>Pong!</code>)</li>
+            <li><code>/help</code> <em>(<code>/start</code>, <code>/hilfe</code>)</em> — Befehlsübersicht &amp; Dashboard-Link</li>
+          </ul>
+        </div>
+
+        <div style="padding:12px 14px; border:1px solid var(--border); border-radius:var(--border-radius); background:rgba(0,0,0,0.18);">
+          <strong style="color:var(--accent-yellow); font-size:0.88rem; display:block; margin-bottom:8px;">🔋 Autarkie 2.0 &amp; Relais-Steuerung</strong>
+          <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
+            <li><code>/autarky</code> — Status von Autarkie 2.0, Tier (<code>MANUAL</code> / <code>LIVE_24_7</code> / <code>ECO_SOLAR</code> / <code>ECO_5M_1H</code> / <code>FROST_SLEEP</code>) &amp; Watchdog</li>
+            <li><code>/autarky on</code> <em>(<code>ein</code> / <code>1</code>)</em> — Autarkie 2.0 aktivieren (NVS-gespeichert; <code>/autarkie</code> &amp; <code>/autark</code> funktionieren ebenfalls)</li>
+            <li><code>/autarky off</code> <em>(<code>aus</code> / <code>0</code>)</em> — Anwesend-Modus: 12V-Netz (R3) bleibt dauerhaft EIN</li>
+            <li><code>/net</code> • <code>/net reset</code> • <code>/net on</code> • <code>/net off</code> — Relais 3 (NC): 12V Wi-Fi &amp; 5G PoE Router (4s Neustart oder Ein/Aus)</li>
+            <li><code>/inverter on</code> • <code>/inverter off</code> • <code>/inverter toggle</code> <em>(<code>/inv</code>, <code>/230v</code>)</em> — Relais 1 (NO): 230V 6000W Inverter</li>
+          </ul>
+        </div>
+      </div>
+
+      <p style="margin:10px 0 0 0; font-size:0.76rem; color:var(--text-muted); border-top:1px dashed var(--border); padding-top:8px;">
+        💡 Hinweis: Telegram speichert Nachrichten (z.B. <code>/autarky off</code>) in der Server-Queue, auch wenn das RandeLab im Eco-Takt schläft — der ESP32 holt sie im nächsten 5-Minuten-Fenster automatisch ab. Relais 2 (12V LED Strip) wird über <a href="./mini.html" style="color:var(--accent-yellow);">Mini Display</a> oder <a href="./disco.html" style="color:var(--accent-pink);">Coco-Disco</a> gesteuert.
+      </p>
+    </section>
+
     <!-- Architecture & Documentation Section -->
     <section class="panel" id="docsPanel" style="border-top-color:var(--accent-yellow); margin-top:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
@@ -646,7 +683,7 @@
     <!-- Diagnostics Footer Strip -->
     <footer class="panel panel-footer">
       <div class="footer-strip">
-        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.9</span></span>
+        <span><b>VERSION:</b> <span class="font-mono" style="color:var(--accent-pink); font-weight:700;">v4.10</span></span>
         <span><b>GERÄT:</b> <span class="font-mono" id="diagMac">cb:06:61:60:5a:c2</span></span>
         <span><b>CHIPHER:</b> AES-128-CTR</span>
         <span><b id="lblDiagSeen">EMPFANG:</b> <span id="lastSeenTimer">Live</span></span>
@@ -658,6 +695,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=4.9"></script>
+  <script src="./app.js?v=4.10"></script>
 </body>
 </html>
