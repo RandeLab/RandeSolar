@@ -1,7 +1,7 @@
 # RandeSolar — Autarkie 2.0 & Schutzschwellen-Referenz
 
 - **Stand:** 2026-12-22
-- **Firmware:** `v2.7.10-p0-autoreturn` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
+- **Firmware:** `v2.7.12-autarky-inv-off` ([src/stamplc_main.cpp](./src/stamplc_main.cpp))
 - **Dashboard:** `v4.14` ([index.html](./index.html)) • **Mini Display:** `v2.5` ([mini.html](./mini.html))
 - **Standort:** RandeLab Merishausen (857 m ü. M.)
 - **Batteriebank:** 4× VOLTIC 95 Ah parallel = **380 Ah @ 12 V** (Blei-Säure) + Victron SmartSolar MPPT 75|15 + RDDSPON 6000W 230V Inverter
@@ -23,7 +23,7 @@
 
 ---
 
-## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.10-p0-autoreturn`)
+## 2. Vollständige Schwellenwerte & Timer (`FW v2.7.12-autarky-inv-off`)
 
 | Subsystem | Bedingung / Schwelle | Debounce / Timer | Aktion |
 |---|---|---|---|
@@ -73,7 +73,7 @@ stateDiagram-v2
 
 ## 4. Inverter-Schutz (R1) & Paralleler Handschalter
 
-- **NVS Boot-Restore & lokaler `[C]AUTO`-Toggle:** Seit `v2.7.9` wird der Zustand von Relay 1 in NVS (`inv_on`) gespeichert und nach einem Neustart **nur im Presence-Modus ohne Brownout** (`!autarky && inv_on && esp_reset_reason() != ESP_RST_BROWNOUT`) wiederhergestellt; im Autarkie-Modus bleibt R1 beim Boot immer AUS. Fernbefehle (`/autarky off`, Mini `[C]`) schalten R1 nie automatisch ein — **nur** der physische 1-Klick-Toggle **`[C]AUTO`** auf Seite 0 vor Ort (`Autarkie ON → OFF`) startet R1 + weckt R3 direkt.
+- **NVS Boot-Restore & Autarkie-Schutz:** Das Aktivieren von Autarkie 2.0 über **jeden** Kanal (Seite 0 `[C]AUTO`, Control-Menü, Telegram `/autarky on`, Dashboard/Mini MQTT, REST) schaltet **Relay 1 (Inverter) immer AUS** und löscht den 6h-Tastendruck-Hold (`g_lastLocalButtonMs = 0`). Seit `v2.7.9` wird der Zustand von Relay 1 in NVS (`inv_on`) gespeichert und nach einem Neustart **nur im Presence-Modus ohne Brownout** (`!autarky && inv_on && esp_reset_reason() != ESP_RST_BROWNOUT`) wiederhergestellt; im Autarkie-Modus bleibt R1 beim Boot immer AUS. Fernbefehle (`/autarky off`, Mini `[C]`) schalten R1 nie automatisch ein — **nur** der physische 1-Klick-Toggle **`[C]AUTO`** auf Seite 0 vor Ort (`Autarkie ON → OFF`) startet R1 + weckt R3 direkt.
 - **24h Inaktivitäts-Auto-AUS:** Solange Relay 1 EIN ist, setzt **jeder** physische Tastendruck am StamPLC (`A`, `B` oder `C`) einen 24h-Timer zurück. Erfolgt 24 Stunden lang kein Tastendruck, schaltet Relay 1 automatisch AUS und sendet eine Telegram-Info (`inv_idle_sec` in `/api/live`).
 - **2-Stufen-Debounce gegen Spannungseinbruch:** Beim Starten von Elektrowerkzeugen oder Wasserkocher (80–150 A Spitze) sackt eine 12V-Bank kurzzeitig um `0.6–1.0 V` ab. Der Timer wird sofort zurückgesetzt, sobald die Spannung wieder über der Schwelle liegt.
 - **Manueller Parallelschalter (aktuell nicht detektierbar):** Der parallel zu Relay 1 verdrahtete Handschalter überbrückt Relay 1 vollständig. Weder `relay1_inverter` noch `external_load` am MPPT 75|15 erkennen diesen Zustand. Eine Unterspannungsabschaltung über Relay 1 kann den manuell gebrückten Inverter **nicht** abschalten.

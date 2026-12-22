@@ -560,7 +560,7 @@
     <!-- Voltage Thresholds & Protection Logic Reference -->
     <section class="panel" id="thresholdsPanel" style="border-top-color:var(--accent-green); margin-top:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px dashed var(--border); padding-bottom:6px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
-        <h2 style="border:none; margin:0; padding:0;">⚙️ Schwellenwerte &amp; Schutzlogik (FW v2.7.10)</h2>
+        <h2 style="border:none; margin:0; padding:0;">⚙️ Schwellenwerte &amp; Schutzlogik (FW v2.7.12)</h2>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">380 Ah 12V Blei-Bank • Relais 1 &amp; 3</span>
           <a href="https://github.com/RandeLab/RandeSolar/blob/main/AUTARKIE_AND_THRESHOLDS.md" target="_blank" style="padding:4px 10px; background:rgba(0,230,118,0.14); border:1px solid var(--accent-green); color:var(--accent-green); text-decoration:none; border-radius:4px; font-weight:bold; font-size:0.75rem; display:inline-flex; align-items:center; gap:4px;">📄 Volle Doku</a>
@@ -584,7 +584,7 @@
             <li><strong>Stufe 1 (Soft):</strong> <code>&lt; 11.80 V</code> dauerhaft <strong>15 Min.</strong> → Relais 1 AUS + Telegram-Alert <em>(ignoriert Werkzeug-/Wasserkocher-Spitzen)</em></li>
             <li><strong>Stufe 2 (Not-Aus):</strong> <code>&lt; 11.10 V</code> dauerhaft <strong>5 Min.</strong> → Relais 1 AUS + Telegram-Alert</li>
             <li><strong>24h Auto-AUS:</strong> Keine StamPLC-Taste (<code>A</code>/<code>B</code>/<code>C</code>) für <strong>24h</strong> → Relais 1 AUS + Telegram-Info</li>
-            <li><strong>Boot &amp; Autarkie:</strong> NVS Boot-Restore nur im Presence-Modus (ohne Brownout); im Autarkie-Modus immer AUS. Fernbefehle starten Relais 1 nie automatisch (nur lokales <code>[C]AUTO</code>)</li>
+            <li><strong>Boot &amp; Autarkie:</strong> Autarkie EIN schaltet Relais 1 immer AUS; NVS Boot-Restore nur im Presence-Modus (ohne Brownout); Fernbefehle starten Relais 1 nie automatisch (nur lokales <code>[C]AUTO</code>)</li>
             <li><em>Hinweis: Manueller Parallelschalter umgeht Relais 1</em></li>
           </ul>
         </div>
@@ -629,7 +629,7 @@
           <strong style="color:var(--accent-yellow); font-size:0.88rem; display:block; margin-bottom:8px;">🔋 Autarkie 2.0 &amp; Relais-Steuerung</strong>
           <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">
             <li><code>/autarky</code> — Status von Autarkie 2.0, Tier (<code>MANUAL</code> / <code>LIVE_24_7</code> / <code>ECO_SOLAR</code> / <code>ECO_5M_1H</code> / <code>FROST_SLEEP</code>) &amp; Watchdog</li>
-            <li><code>/autarky on</code> <em>(<code>ein</code> / <code>1</code>)</em> — Autarkie 2.0 aktivieren (NVS-gespeichert; <code>/autarkie</code> &amp; <code>/autark</code> funktionieren ebenfalls)</li>
+            <li><code>/autarky on</code> <em>(<code>ein</code> / <code>1</code>)</em> — Autarkie 2.0 aktivieren, schaltet Inverter R1 automatisch AUS (NVS-gespeichert; <code>/autarkie</code> &amp; <code>/autark</code> funktionieren ebenfalls)</li>
             <li><code>/autarky off</code> <em>(<code>aus</code> / <code>0</code>)</em> — Anwesend-Modus: 12V-Netz (R3) bleibt dauerhaft EIN</li>
             <li><code>/net</code> • <code>/net reset</code> • <code>/net on</code> — Relais 3 (NC): 12V Wi-Fi &amp; 5G PoE Router (4s Neustart; dauerhaftes Remote-OFF ist gesperrt + 24h Auto-Checkin aktiv)</li>
             <li><code>/inverter on</code> • <code>/inverter off</code> • <code>/inverter toggle</code> <em>(<code>/inv</code>, <code>/230v</code>)</em> — Relais 1 (NO): 230V 6000W Inverter</li>

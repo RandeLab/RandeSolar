@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.11-wdt-timeouts";
+static const char* FW_VERSION = "2.7.12-autarky-inv-off";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -2076,6 +2076,8 @@ void handleRelayApi() {
             g_autarkyTier = 1;
             g_autarkyCycleStartMs = millis();
             g_autarkyBurstStartMs = millis();
+            g_lastLocalButtonMs = 0;
+            if (g_relay1_inverter) setPlcRelay(0, false);
             if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
         } else {
             g_autarkyTier = 0;
@@ -3665,11 +3667,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
                 g_autarkyTier = enable ? 1 : 0;
                 g_autarkyCycleStartMs = millis();
                 g_autarkyBurstStartMs = millis();
+                if (enable) {
+                    g_lastLocalButtonMs = 0;
+                    if (g_relay1_inverter) setPlcRelay(0, false);
+                }
                 if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
-                char ack[220];
+                char ack[260];
                 snprintf(ack, sizeof(ack),
-                    "{\"status\":\"ok\",\"action\":\"autarky\",\"autarky_mode\":%s,\"autarky_tier\":%u,\"autarky_tier_str\":\"%s\",\"relay3_net\":%s}",
-                    g_autarkyMode ? "true" : "false", (unsigned int)g_autarkyTier, getAutarkyTierStr(), g_relay3_net_on ? "true" : "false");
+                    "{\"status\":\"ok\",\"action\":\"autarky\",\"autarky_mode\":%s,\"autarky_tier\":%u,\"autarky_tier_str\":\"%s\",\"relay3_net\":%s,\"relay1_inverter\":%s}",
+                    g_autarkyMode ? "true" : "false", (unsigned int)g_autarkyTier, getAutarkyTierStr(), g_relay3_net_on ? "true" : "false", g_relay1_inverter ? "true" : "false");
                 mqttClient.publish(MQTT_TOPIC_ACK, ack);
                 Serial.printf("[MQTT 🔋] Autarkie 2.0 commanded via MQTT: %s\n", enable ? "ON" : "OFF");
                 return;
@@ -4418,8 +4424,10 @@ void checkTelegramUpdates() {
                                 g_autarkyCycleStartMs = millis();
                                 g_autarkyBurstStartMs = millis();
                                 saveAutarkyPref(true);
+                                g_lastLocalButtonMs = 0;
+                                if (g_relay1_inverter) setPlcRelay(0, false);
                                 if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
-                                sendTelegramMessage("🔋 *Autarkie 2.0 AKTIVIERT (12V Relais 3 NC):*\n• `>= 12.00 V`: 24/7 Live\n• `11.70–12.00 V`: Tag Sonne=AN, Nacht *5m/55m*\n• `< 11.70 V`: Frostschutz-Schlaf\n• Inverter (R1) bleibt unberührt!", fromChatId.c_str());
+                                sendTelegramMessage("🔋 *Autarkie 2.0 AKTIVIERT (12V Relais 3 NC):*\n• `>= 12.00 V`: 24/7 Live\n• `11.70–12.00 V`: Tag Sonne=AN, Nacht *5m/55m*\n• `< 11.70 V`: Frostschutz-Schlaf\n• ⚡ Inverter (R1) automatisch *AUS* geschaltet", fromChatId.c_str());
                             } else {
                                 char autarkMsg[520];
                                 snprintf(autarkMsg, sizeof(autarkMsg),
@@ -4834,6 +4842,10 @@ void promptControlMenu() {
                 g_autarkyTier = g_autarkyMode ? 1 : 0;
                 g_autarkyCycleStartMs = millis();
                 g_autarkyBurstStartMs = millis();
+                if (g_autarkyMode) {
+                    g_lastLocalButtonMs = 0;
+                    if (g_relay1_inverter) setPlcRelay(0, false);
+                }
                 if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
                 drawControlMenu(selected);
             } else if (selected == 1) {
