@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.5-p0-autarky";
+static const char* FW_VERSION = "2.7.6-no-boot-speedtest";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -5143,9 +5143,11 @@ void loop() {
     // Scheduled Router 5G Speedtest every 6 hours (21,600,000 ms)
     // Conserves GoMo mobile data (~1.2 GB/month instead of ~500 GB) & solar battery.
     // Boot test is disabled so restarts & OTA flashes don't waste data or battery.
-    static uint32_t lastSpeedtestTrigger = millis(); // First scheduled test after 6h uptime
-    if (WiFi.status() == WL_CONNECTED && g_autarkyTier <= 1 && (now - lastSpeedtestTrigger >= 21600000UL)) {
-        lastSpeedtestTrigger = now;
+    static uint32_t lastSpeedtestTrigger = 0;
+    uint32_t speedNow = millis();
+    if (lastSpeedtestTrigger == 0) lastSpeedtestTrigger = speedNow; // Anchor cleanly after boot; first scheduled test at +6h
+    if (WiFi.status() == WL_CONNECTED && g_autarkyTier <= 1 && (speedNow - lastSpeedtestTrigger >= 21600000UL)) {
+        lastSpeedtestTrigger = speedNow;
         triggerRouterSpeedtest();
         measureLatency();
         Serial.println("[Speedtest ⏱️] 6-Hour scheduled router Ookla speedtest triggered!");
