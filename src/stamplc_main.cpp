@@ -34,7 +34,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
-static const char* FW_VERSION = "2.7.6-no-boot-speedtest";
+static const char* FW_VERSION = "2.7.7-p0-home-leave";
 static Preferences g_prefs;
 static bool g_wdtActive = false;
 
@@ -2423,6 +2423,79 @@ void drawRandeChistliTempBar(int barX, int startY, int barW, int segH, int segGa
     }
 }
 
+void drawNeonAutarkyLogo(int cx, int cy, uint8_t tier, bool solarDay) {
+    auto& dsp = getDisplayTarget();
+
+    uint16_t ringCore = dsp.color565(0, 255, 130);
+    uint16_t ringGlow = dsp.color565(0, 70, 35);
+    uint16_t pineCore = dsp.color565(57, 255, 20);
+    const char* lbl = "AUTARKIE";
+
+    if (g_checkin24hActive) {
+        ringCore = TFT_CYAN;
+        ringGlow = dsp.color565(0, 70, 90);
+        pineCore = TFT_CYAN;
+        lbl = "24H CHECKIN";
+    } else if (tier == 1) {
+        ringCore = dsp.color565(0, 255, 130);
+        ringGlow = dsp.color565(0, 70, 35);
+        pineCore = dsp.color565(57, 255, 20);
+        lbl = "AUTARKIE";
+    } else if (tier == 2) {
+        ringCore = TFT_YELLOW;
+        ringGlow = dsp.color565(90, 70, 0);
+        pineCore = dsp.color565(120, 255, 60);
+        lbl = solarDay ? "ECO + SUN" : "ECO 5m/1h";
+    } else {
+        ringCore = TFT_RED;
+        ringGlow = dsp.color565(90, 0, 20);
+        pineCore = TFT_CYAN;
+        lbl = "FROST SLP";
+    }
+
+    // Outer neon medallion ring
+    dsp.drawCircle(cx, cy, 44, ringGlow);
+    dsp.drawCircle(cx, cy, 43, ringCore);
+    dsp.drawCircle(cx, cy, 42, ringGlow);
+
+    // 3-tier Neon Alpine Pine Tree
+    int tx = cx - 4;
+    uint16_t pineFill = dsp.color565(0, 55, 28);
+    dsp.fillTriangle(tx, cy - 32, tx - 12, cy - 13, tx + 12, cy - 13, pineFill);
+    dsp.fillTriangle(tx, cy - 21, tx - 17, cy + 2,  tx + 17, cy + 2,  pineFill);
+    dsp.fillTriangle(tx, cy - 8,  tx - 22, cy + 18, tx + 22, cy + 18, pineFill);
+
+    dsp.drawTriangle(tx, cy - 32, tx - 12, cy - 13, tx + 12, cy - 13, pineCore);
+    dsp.drawTriangle(tx, cy - 21, tx - 17, cy + 2,  tx + 17, cy + 2,  pineCore);
+    dsp.drawTriangle(tx, cy - 8,  tx - 22, cy + 18, tx + 22, cy + 18, pineCore);
+
+    // Trunk
+    dsp.fillRect(tx - 4, cy + 18, 8, 10, dsp.color565(180, 110, 40));
+
+    // Sky accent: Sun (solar bonus) or Crescent Moon + stars (night)
+    int sx = cx + 21;
+    int sy = cy - 20;
+    if (solarDay) {
+        dsp.fillCircle(sx, sy, 6, TFT_YELLOW);
+        for (int a = 0; a < 8; a++) {
+            float rad = a * (M_PI / 4.0f);
+            dsp.drawLine(sx + (int)roundf(cosf(rad) * 8), sy + (int)roundf(sinf(rad) * 8),
+                         sx + (int)roundf(cosf(rad) * 11), sy + (int)roundf(sinf(rad) * 11), TFT_YELLOW);
+        }
+    } else {
+        dsp.fillCircle(sx, sy, 7, TFT_YELLOW);
+        dsp.fillCircle(sx + 3, sy - 2, 6, TFT_BLACK);
+        dsp.fillRect(sx - 9, sy - 11, 2, 2, TFT_WHITE);
+        dsp.fillRect(sx + 7, sy + 12, 2, 2, TFT_WHITE);
+    }
+
+    // Centered tier caption beneath medallion
+    dsp.setTextSize(1);
+    dsp.setTextColor(ringCore, TFT_BLACK);
+    dsp.setCursor(cx - (int)(strlen(lbl) * 3), 103);
+    dsp.print(lbl);
+}
+
 void drawPage0AutarkySymbol() {
     auto& dsp = getDisplayTarget();
     dsp.setTextSize(1);
@@ -2483,9 +2556,12 @@ void renderLcdDashboard() {
         // Pure minimalist ambient screen: NO header, NO numbers
         dsp.fillScreen(TFT_BLACK);
 
-        // Giant Neon Hackteria OSHW Coconut Logo filling the display
-        // Outside Pinion Wheel: Charge % (SOC), Inside Coconut: Charge Mode
-        drawNeonCoconutLogo(120, 56, g_data.battery_voltage, g_data.battery_current, g_data.external_load, g_data.charge_state);
+        // Centerpiece Emblem: Neon Alpine Pine (Autarkie ON) or Neon Coconut (Home/Present)
+        if (g_autarkyMode) {
+            drawNeonAutarkyLogo(120, 54, g_autarkyTier, isSolarDayActive());
+        } else {
+            drawNeonCoconutLogo(120, 56, g_data.battery_voltage, g_data.battery_current, g_data.external_load, g_data.charge_state);
+        }
 
         // RandeChistli 8-pixel Hardware Replica (Pixel 0 Status + Pixels 1..7 Temp VU Meter)
         float currentTemp = (g_dallasCount > 0 && g_dallasTemp1 > -50.0f) ? g_dallasTemp1 : g_plcInternalTemp;
@@ -2508,10 +2584,10 @@ void renderLcdDashboard() {
         dsp.setCursor(92, 122);
         dsp.print("[B] Next >");
 
-        // Button C (Right): 12V LED Strip (Relay 2 NC)
-        dsp.setTextColor(g_led_strip_on ? TFT_YELLOW : TFT_DARKGREY, TFT_BLACK);
-        dsp.setCursor(164, 122);
-        dsp.printf("[C]STRIP:%s", g_led_strip_on ? "ON" : "OFF");
+        // Button C (Right): 1-Click Autarkie / Home Toggle (LED Strip remains in Control Menu & Disco)
+        dsp.setTextColor(g_autarkyMode ? TFT_GREEN : TFT_CYAN, TFT_BLACK);
+        dsp.setCursor(166, 122);
+        dsp.printf("[C]AUTO:%s", g_autarkyMode ? "ON" : "OFF");
 
     } else if (g_lcd_page == 1) {
         // ==================== PAGE 1: HERO SOLAR & BATTERY [P1/5] ====================
@@ -5067,16 +5143,37 @@ void loop() {
         renderLcdDashboard();
     }
 
-    // Button C: Toggle 12V LED Strip (Page 0), Control Menu (Page 1), or Refresh (Pages 2..5)
+    // Button C: 1-Click Autarkie/Home Toggle (Page 0), Control Menu (Page 1), or Refresh (Pages 2..5)
     if (M5StamPLC.BtnC().wasClicked()) {
         g_lastLocalButtonMs = millis();
         if (g_relay1_inverter) g_lastInverterActivityMs = millis();
         if (g_lcd_page == 0) {
-            setLedStrip(!g_led_strip_on);
-            if (g_led_strip_on) {
-                M5StamPLC.tone(2000, 60);
-            } else {
+            bool enableAutarky = !g_autarkyMode;
+            g_autarkyMode = enableAutarky;
+            saveAutarkyPref(enableAutarky);
+            g_lowVolt1200SinceMs = 0;
+            g_lowVolt1170SinceMs = 0;
+            g_recovVoltSinceMs = 0;
+            g_checkin24hActive = false;
+            g_checkin24hNotified = false;
+            g_netOffSinceMs = 0;
+            g_autarkyInBurst = false;
+            if (enableAutarky) {
+                // LEAVING -> Autarkie ON, Inverter R1 OFF, clear local presence hold
+                g_autarkyTier = 1;
+                g_autarkyCycleStartMs = millis();
+                g_autarkyBurstStartMs = millis();
+                g_lastLocalButtonMs = 0;
+                if (g_relay1_inverter) setPlcRelay(0, false);
                 M5StamPLC.tone(1000, 80);
+                setLcdActivity("AUTARKIE ON", TFT_GREEN);
+            } else {
+                // ARRIVING -> Autarkie OFF (24/7 Home), wake Relay 3 ON, Inverter R1 ON
+                g_autarkyTier = 0;
+                if (!g_relay3_net_on && g_netResetUntilMs == 0) setNetRouter(true);
+                setPlcRelay(0, true);
+                M5StamPLC.tone(1800, 60);
+                setLcdActivity("HOME: INV ON", TFT_CYAN);
             }
         } else if (g_lcd_page == 1) {
             M5StamPLC.tone(1800, 50);

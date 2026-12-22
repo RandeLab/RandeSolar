@@ -477,6 +477,97 @@ function drawNeonCoconutLogo(cx, cy, v, a, load, state) {
   ctx.stroke();
 }
 
+function drawNeonAutarkyLogo(cx, cy, tier, solarDay) {
+  if (!ctx) return;
+
+  let ringCore = '#00ff82';
+  let ringGlow = '#004623';
+  let pineCore = '#39ff14';
+  let lbl = 'AUTARKIE';
+
+  if (tier === 1) {
+    ringCore = '#00ff82'; ringGlow = '#004623'; pineCore = '#39ff14'; lbl = 'AUTARKIE';
+  } else if (tier === 2) {
+    ringCore = TFT_YELLOW; ringGlow = '#5a4600'; pineCore = '#78ff3c'; lbl = solarDay ? 'ECO + SUN' : 'ECO 5m/1h';
+  } else {
+    ringCore = TFT_RED; ringGlow = '#5a0014'; pineCore = TFT_CYAN; lbl = 'FROST SLP';
+  }
+
+  // Outer neon medallion ring
+  ctx.strokeStyle = ringGlow;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 43, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = ringCore;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 43, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 3-tier Neon Alpine Pine Tree
+  const tx = cx - 4;
+  const tiers = [
+    [[tx, cy - 32], [tx - 12, cy - 13], [tx + 12, cy - 13]],
+    [[tx, cy - 21], [tx - 17, cy + 2],  [tx + 17, cy + 2]],
+    [[tx, cy - 8],  [tx - 22, cy + 18], [tx + 22, cy + 18]]
+  ];
+  tiers.forEach((tri) => {
+    ctx.beginPath();
+    ctx.moveTo(tri[0][0], tri[0][1]);
+    ctx.lineTo(tri[1][0], tri[1][1]);
+    ctx.lineTo(tri[2][0], tri[2][1]);
+    ctx.closePath();
+    ctx.fillStyle = '#00371c';
+    ctx.fill();
+    ctx.strokeStyle = pineCore;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  // Trunk
+  ctx.fillStyle = '#b46e28';
+  ctx.fillRect(tx - 4, cy + 18, 8, 10);
+
+  // Sky accent: Sun (solar bonus) or Crescent Moon + stars
+  const sx = cx + 21;
+  const sy = cy - 20;
+  if (solarDay) {
+    ctx.fillStyle = TFT_YELLOW;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = TFT_YELLOW;
+    ctx.lineWidth = 1.2;
+    for (let a = 0; a < 8; a++) {
+      const rad = a * (Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(sx + Math.cos(rad) * 8, sy + Math.sin(rad) * 8);
+      ctx.lineTo(sx + Math.cos(rad) * 11, sy + Math.sin(rad) * 11);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = TFT_YELLOW;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = TFT_BLACK;
+    ctx.beginPath();
+    ctx.arc(sx + 3, sy - 2, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = TFT_WHITE;
+    ctx.fillRect(sx - 9, sy - 11, 2, 2);
+    ctx.fillRect(sx + 7, sy + 12, 2, 2);
+  }
+
+  // Centered caption below medallion
+  ctx.fillStyle = ringCore;
+  ctx.font = '800 9px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(lbl, cx, 110);
+}
+
 function drawPage0AutarkySymbol() {
   if (!ctx) return;
 
@@ -555,8 +646,12 @@ function renderLcdDashboard() {
     ctx.fillStyle = TFT_BLACK;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // Neon Coconut Logo in Center
-    drawNeonCoconutLogo(120, 56, g_data.battery_voltage, g_data.battery_current, g_data.external_load, g_data.charge_state);
+    // Centerpiece Emblem: Neon Alpine Pine (Autarkie ON) or Neon Coconut (Home/Present)
+    if (g_autarkyMode) {
+      drawNeonAutarkyLogo(120, 54, g_autarkyTier, g_solarDayActive);
+    } else {
+      drawNeonCoconutLogo(120, 56, g_data.battery_voltage, g_data.battery_current, g_data.external_load, g_data.charge_state);
+    }
 
     // RandeChistli 8-pixel Temperature Bar on Left
     const currentTemp = (g_data.temp_dallas1 > -50) ? g_data.temp_dallas1 : g_data.temp_plc;
@@ -580,10 +675,10 @@ function renderLcdDashboard() {
     ctx.textAlign = 'center';
     ctx.fillText("[B] Next >", 120, 129);
 
-    // Btn C: Strip State
-    ctx.fillStyle = g_led_strip_on ? TFT_YELLOW : TFT_DARKGREY;
+    // Btn C: 1-Click Autarkie / Home Toggle
+    ctx.fillStyle = g_autarkyMode ? TFT_GREEN : TFT_CYAN;
     ctx.textAlign = 'right';
-    ctx.fillText(`[C]STRIP:${g_led_strip_on ? 'ON' : 'OFF'}`, 236, 129);
+    ctx.fillText(`[C]AUTO:${g_autarkyMode ? 'ON' : 'OFF'}`, 236, 129);
 
   } else if (g_lcd_page === 1) {
     // ==================== PAGE 1: SOLAR & BATTERY ====================
@@ -844,7 +939,7 @@ function updateHardwareControlsUI() {
     if (g_inControlMenu) {
       subC.textContent = "[C] DOWN ▼";
     } else if (g_lcd_page === 0) {
-      subC.textContent = g_led_strip_on ? "[C] 12V STRIP: ON" : "[C] 12V STRIP: OFF";
+      subC.textContent = g_autarkyMode ? "[C] AUTARKIE: ON" : "[C] AUTARKIE: OFF (HOME)";
     } else if (g_lcd_page === 1) {
       subC.textContent = "[C] CONTROL MENU";
     } else {
@@ -1008,19 +1103,21 @@ function handleButtonC() {
   }
 
   if (g_lcd_page === 0) {
-    const next = !g_led_strip_on;
+    const next = !g_autarkyMode;
     sendHardwareCmd(
-      { action: 'strip', state: next },
-      `strip=${next ? 'on' : 'off'}`,
-      `LED Strip (R2) ${next ? 'ON' : 'OFF'}`
+      { action: 'autarky', state: next },
+      `autarky=${next ? 1 : 0}`,
+      `Autarkie 2.0 ${next ? 'ON' : 'OFF'}`
     );
-    g_led_strip_on = next;
-    if (g_led_strip_on) {
-      playTone(2000, 60);
-      setLcdActivity("STRIP: ON", TFT_YELLOW);
-    } else {
+    g_autarkyMode = next;
+    g_autarkyTier = next ? 1 : 0;
+    g_autarkyTierStr = next ? 'LIVE_24_7' : 'MANUAL';
+    if (next) {
       playTone(1000, 80);
-      setLcdActivity("STRIP: OFF", TFT_DARKGREY);
+      setLcdActivity("AUTO: ON", TFT_GREEN);
+    } else {
+      playTone(1800, 60);
+      setLcdActivity("AUTO: OFF", TFT_CYAN);
     }
   } else if (g_lcd_page === 1) {
     openControlMenu();
